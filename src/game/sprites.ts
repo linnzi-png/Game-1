@@ -1,42 +1,21 @@
 import type { ImageSourcePropType } from 'react-native';
-import type { Flame } from './engine';
 
-/** Flame tokens: Linnzi's Red Flame and Blue Flame, plus colour shifts of them. */
-export const FLAME_SPRITES: Record<Flame, ImageSourcePropType> = {
-  red: require('../../assets/tokens/red.png'),
-  pink: require('../../assets/tokens/pink.png'),
-  blue: require('../../assets/tokens/blue.png'),
-  violet: require('../../assets/tokens/violet.png'),
-  mint: require('../../assets/tokens/mint.png'),
-};
-
-export const BANNER = require('../../assets/characters/banner.png');
-
-export type Mood = 'neutral' | 'happy' | 'excited' | 'sad' | 'worried' | 'inlove';
-
-export const RED_FLAME: Record<Mood, ImageSourcePropType> = {
-  neutral: require('../../assets/characters/red-neutral.png'),
-  happy: require('../../assets/characters/red-happy.png'),
-  excited: require('../../assets/characters/red-excited.png'),
-  sad: require('../../assets/characters/red-sad.png'),
-  worried: require('../../assets/characters/red-worried.png'),
-  inlove: require('../../assets/characters/red-inlove.png'),
-};
-
-export const BLUE_FLAME: Record<Mood, ImageSourcePropType> = {
-  neutral: require('../../assets/characters/blue-neutral.png'),
-  happy: require('../../assets/characters/blue-happy.png'),
-  excited: require('../../assets/characters/blue-excited.png'),
-  sad: require('../../assets/characters/blue-sad.png'),
-  worried: require('../../assets/characters/blue-worried.png'),
-  inlove: require('../../assets/characters/blue-inlove.png'),
-};
-
-export const FUZZY_SPRITE: Record<Mood, ImageSourcePropType> = {
-  neutral: require('../../assets/characters/fuzzy-neutral.png'),
-  happy: require('../../assets/characters/fuzzy-happy.png'),
-  excited: require('../../assets/characters/fuzzy-excited.png'),
-  sad: require('../../assets/characters/fuzzy-sad.png'),
-  worried: require('../../assets/characters/fuzzy-worried.png'),
-  inlove: require('../../assets/characters/fuzzy-inlove.png'),
-};
+/** All art is Linnzi's: the character board, the Blue Flame redesign, and the Last Lantern art pack. */
+export const ART = {
+  ground: require('../../assets/lantern/forest-ground.jpg'),
+  lanternHealthy: require('../../assets/lantern/lantern-healthy.png'),
+  lanternDamaged: require('../../assets/lantern/lantern-damaged.png'),
+  lanternCritical: require('../../assets/lantern/lantern-critical.png'),
+  wisp: require('../../assets/lantern/wisp-idle.png'),
+  wispHit: require('../../assets/lantern/wisp-hit.png'),
+  fireHit: require('../../assets/lantern/fire-hit.png'),
+  ember: require('../../assets/lantern/ember.png'),
+  blueFlame: require('../../assets/lantern/blue-flame.png'),
+  // Red Flame and Fuzzy Sprite still come from the character board until their remakes arrive.
+  redFlame: require('../../assets/characters/red-neutral.png'),
+  redFierce: require('../../assets/characters/red-maniacal.png'),
+  fuzzy: require('../../assets/characters/fuzzy-neutral.png'),
+  fuzzyHappy: require('../../assets/characters/fuzzy-happy.png'),
+  fuzzyWorried: require('../../assets/characters/fuzzy-worried.png'),
+  fuzzySad: require('../../assets/characters/fuzzy-sad.png'),
+} satisfies Record<string, ImageSourcePropType>;

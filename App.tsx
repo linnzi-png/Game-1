@@ -1,11 +1,11 @@
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { GameScreen } from './src/screens/GameScreen';
+import { RunScreen } from './src/screens/RunScreen';
 
 export default function App() {
   return (
     <SafeAreaProvider>
-      <GameScreen />
+      <RunScreen />
       <StatusBar style="light" />
     </SafeAreaProvider>
   );
