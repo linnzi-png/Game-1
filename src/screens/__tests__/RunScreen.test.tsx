@@ -1,0 +1,46 @@
+import { fireEvent, render, screen } from '@testing-library/react-native';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { newRun } from '../../game/sim';
+import { RunScreen } from '../RunScreen';
+
+const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 47, left: 0, right: 0, bottom: 34 } };
+
+async function renderRun(run = newRun(1)) {
+  await render(
+    <SafeAreaProvider initialMetrics={metrics}>
+      <RunScreen initialRun={run} />
+    </SafeAreaProvider>,
+  );
+  return run;
+}
+
+it('starts a run with the dawn timer and the first hint', async () => {
+  await renderRun();
+  expect(screen.getByText('3:00 until dawn')).toBeTruthy();
+  expect(screen.getByText('Drag anywhere to move the lantern')).toBeTruthy();
+  expect(screen.getByLabelText('Fuzzy Sprite: swap flames')).toBeTruthy();
+});
+
+it('shows the level-up cards and resumes after a pick', async () => {
+  const run = newRun(1);
+  run.status = 'choosing';
+  run.choices = ['blueFlame', 'emberMagnet'];
+  await renderRun(run);
+  expect(screen.getByText('Level up!')).toBeTruthy();
+  await fireEvent.press(screen.getByLabelText('Blue Flame'));
+  expect(run.flames).toEqual(['red', 'blue']);
+  expect(screen.queryByText('Level up!')).toBeNull();
+});
+
+it('shows the lose screen and starts a fresh run on Play again', async () => {
+  const run = newRun(1);
+  run.status = 'lost';
+  run.time = 65;
+  run.kills = 12;
+  await renderRun(run);
+  expect(screen.getByText('The lantern went out')).toBeTruthy();
+  expect(screen.getByText('Survived 1:05 · 12 shadows · level 1')).toBeTruthy();
+  await fireEvent.press(screen.getByText('Play again'));
+  expect(screen.queryByText('The lantern went out')).toBeNull();
+  expect(screen.getByText('3:00 until dawn')).toBeTruthy();
+});
