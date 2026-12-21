@@ -245,6 +245,7 @@ function moveEnemies(s: RunState, dt: number) {
       e.hp -= BURN_DPS * Math.min(dt, e.burn);
       e.burn = Math.max(0, e.burn - dt);
     }
+    if (e.hp <= 0) continue; // burned to death: it neither moves nor reaches the lantern
     const dx = s.lantern.x - e.x;
     const dy = s.lantern.y - e.y;
     const d = Math.hypot(dx, dy);

@@ -82,6 +82,17 @@ it('an enemy reaching the lantern costs light and drops no ember', () => {
   expect(s.kills).toBe(0);
 });
 
+it('an enemy that burns to death as it reaches the lantern costs no light and still gives its ember', () => {
+  const s = quietRun();
+  const e = enemyAt(s, 45.8, 0, 0.05);
+  e.burn = 0.5;
+  step(s, 1 / 60);
+  expect(s.lantern.light).toBe(100);
+  expect(s.kills).toBe(1);
+  // The ember lands beside the lantern, so it is dropped and collected in the same step.
+  expect(s.embers.length + s.xp).toBe(1);
+});
+
 it('the run is lost when the light runs out', () => {
   const s = quietRun();
   s.lantern.light = ENEMY_CONTACT_DAMAGE;
