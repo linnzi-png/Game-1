@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { newRun } from '../../game/sim';
+import { makeEnemy, newRun } from '../../game/sim';
 import { RunScreen } from '../RunScreen';
 
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 47, left: 0, right: 0, bottom: 34 } };
@@ -43,4 +43,27 @@ it('shows the lose screen and starts a fresh run on Play again', async () => {
   await fireEvent.press(screen.getByText('Play again'));
   expect(screen.queryByText('The lantern went out')).toBeNull();
   expect(screen.getByText('3:00 until dawn')).toBeTruthy();
+});
+
+it('shows the boss name and health bar while a boss is out', async () => {
+  const run = newRun(1);
+  run.status = 'choosing'; // paused, so nothing moves
+  run.choices = ['blueFlame'];
+  run.enemies.push(makeEnemy(run, 'owl', 200, 0));
+  await renderRun(run);
+  expect(screen.getByText('Hollow Owl')).toBeTruthy();
+  expect(screen.getByTestId('enemy-owl')).toBeTruthy();
+});
+
+it('draws ice over a frozen shadow', async () => {
+  const run = newRun(1);
+  run.status = 'choosing';
+  run.choices = ['blueFlame'];
+  const e = makeEnemy(run, 'moth', 200, 0);
+  e.frozen = 1;
+  run.enemies.push(e);
+  await renderRun(run);
+  expect(screen.getByTestId('enemy-moth')).toBeTruthy();
+  expect(screen.getByTestId('frozen')).toBeTruthy();
+  expect(screen.queryByText('Hollow Owl')).toBeNull();
 });

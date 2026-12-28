@@ -2,7 +2,7 @@
 
 Fuzzy Sprite guards the last lantern in a dark forest. Red Flame and Blue Flame circle it and burn or freeze the shadows that pour in. Survive until dawn. Built with Expo (React Native) for iPhone first.
 
-This is milestone 1, the "is it fun?" test: one enemy type, five upgrade cards, a 3-minute run and a lose screen.
+Phase 2 adds four more shadows (Dark Moth, Gloom Blob, Smother Shade and the Hollow Owl mini-boss), the final boss The Long Night, Ice Freeze and the Steam Blast combo, and seven upgrade cards. A run still lasts 3 minutes (`RUN_LENGTH` in `src/game/sim.ts`).
 
 ## Play it on your phone
 1. Install **Expo Go** from the App Store or Play Store.
@@ -19,8 +19,8 @@ This is milestone 1, the "is it fun?" test: one enemy type, five upgrade cards, 
 - `src/game/sim.ts`: all the game rules (pure TypeScript, no React).
 - `src/screens/RunScreen.tsx`: draws the run and handles touch.
 - `src/game/sprites.ts`: which art file is used where.
-- `assets/lantern/`: Linnzi's art pack, shrunk to game size by `tools/prepare_lantern_art.py`.
-- `assets/characters/`: Red Flame and Fuzzy Sprite cut from the character board by `tools/cut_sprites.py` (to be replaced by the remakes).
+- `assets/lantern/`: Linnzi's art packs, shrunk to game size by `tools/prepare_lantern_art.py` (first pack) and `tools/prepare_phase2_art.py` (Red Flame remake and the Phase 2 enemies, effects and card icons).
+- `assets/characters/`: Fuzzy Sprite cut from the character board by `tools/cut_sprites.py` (to be replaced by the remake).
 
 ## Checks
 `npm test` runs the tests. `npm run typecheck` checks types.

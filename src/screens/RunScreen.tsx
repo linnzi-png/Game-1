@@ -2,10 +2,12 @@ import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Image, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  BURST_SECONDS,
   CARD_INFO,
-  type CardId,
+  ENEMIES,
   type RunState,
   RUN_LENGTH,
+  bossOnField,
   chooseCard,
   flamePositions,
   lightFraction,
@@ -13,17 +15,15 @@ import {
   step,
   swapLead,
 } from '../game/sim';
-import { ART } from '../game/sprites';
+import { ART, BURST_ART, CARD_ART, ENEMY_ART, ICE_ART, RED_FLAME_FRAMES } from '../game/sprites';
 
 const TICK = 1 / 60;
 const TILE = 256;
-const CARD_ART: Record<CardId, number> = {
-  blueFlame: ART.blueFlame,
-  biggerFlames: ART.redFierce,
-  deepFreeze: ART.blueFlame,
-  emberMagnet: ART.ember,
-  brighterLantern: ART.lanternHealthy,
-};
+/** Art box size for an enemy: a square a little wider than its body. */
+const enemyBox = (radius: number) => Math.round(radius * 2.2);
+/** Burst art size, by kind. Steam covers the blast's reach. */
+const BURST_BOX = { fire: 40, ice: 52, steam: 150 } as const;
+const RED_FPS = 8;
 
 function clock(seconds: number) {
   const s = Math.max(0, Math.ceil(seconds));
@@ -92,6 +92,9 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
   const fuzzyArt =
     s.status === 'lost' ? ART.fuzzySad : s.status === 'won' || s.status === 'choosing' ? ART.fuzzyHappy : light < 0.35 ? ART.fuzzyWorried : ART.fuzzy;
   const canSwap = s.flames.length > 1 && s.swapCooldown === 0;
+  const boss = bossOnField(s);
+  const night = s.enemies.some((e) => e.kind === 'longNight' && e.hp > 0);
+  const redFrame = RED_FLAME_FRAMES[Math.floor(s.time * RED_FPS) % RED_FLAME_FRAMES.length];
 
   let hint: string | null = null;
   if (s.status === 'playing') {
@@ -128,24 +131,40 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
         <Image key={m.id} source={ART.ember} style={[styles.ember, toScreen(m.x - 7, m.y - 9)]} />
       ))}
 
-      {s.enemies.map((e) => (
-        <Image
-          key={e.id}
-          source={e.hitFlash > 0 ? ART.wispHit : ART.wisp}
-          style={[styles.wisp, toScreen(e.x - 22, e.y - 22), e.slow > 0 && styles.slowed]}
-        />
-      ))}
+      {s.enemies.map((e) => {
+        const box = enemyBox(ENEMIES[e.kind].radius);
+        const art = ENEMY_ART[e.kind];
+        return (
+          <View
+            key={e.id}
+            testID={`enemy-${e.kind}`}
+            style={[styles.enemy, { width: box, height: box }, toScreen(e.x - box / 2, e.y - box / 2), e.slow > 0 && e.frozen <= 0 && styles.slowed]}
+          >
+            <Image source={e.hitFlash > 0 ? art.hit : art.idle} style={styles.fill} resizeMode="contain" />
+            {e.frozen > 0 && <Image testID="frozen" source={ICE_ART} style={[styles.fill, styles.frozen]} resizeMode="contain" />}
+          </View>
+        );
+      })}
 
-      {s.bursts.map((b) => (
-        <Image key={b.id} source={ART.fireHit} style={[styles.burst, toScreen(b.x - 20, b.y - 20), { opacity: 1 - b.age / 0.3 }]} />
-      ))}
+      {s.bursts.map((b) => {
+        const box = BURST_BOX[b.kind];
+        return (
+          <Image
+            key={b.id}
+            source={BURST_ART[b.kind]}
+            resizeMode="contain"
+            style={[styles.burst, { width: box, height: box }, toScreen(b.x - box / 2, b.y - box / 2), { opacity: 1 - b.age / BURST_SECONDS[b.kind] }]}
+          />
+        );
+      })}
 
       <Image source={lanternArt} style={[styles.lantern, { left: cx - 38, top: cy - 58 }]} />
 
       {flamePositions(s).map((f) => (
         <Image
           key={f.kind}
-          source={f.kind === 'red' ? ART.redFlame : ART.blueFlame}
+          source={f.kind === 'red' ? redFrame : ART.blueFlame}
+          resizeMode="contain"
           style={[f.kind === s.lead ? styles.leadFlame : styles.flame, toScreen(f.x - (f.kind === s.lead ? 24 : 18), f.y - (f.kind === s.lead ? 28 : 22))]}
         />
       ))}
@@ -160,7 +179,7 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
         <Image source={fuzzyArt} style={styles.fuzzyImg} />
       </Pressable>
 
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(4,2,20,${(0.55 * (1 - light)).toFixed(3)})` }]} />
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(4,2,20,${(0.55 * (1 - light) + (night ? 0.25 : 0)).toFixed(3)})` }]} />
 
       <View pointerEvents="none" style={[styles.hud, { paddingTop: insets.top + 8 }]}>
         <Text style={styles.timer}>{clock(RUN_LENGTH - s.time)} until dawn</Text>
@@ -176,6 +195,14 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
             <View style={[styles.emberFill, { width: `${Math.min(1, s.xp / s.xpToNext) * 100}%` }]} />
           </View>
         </View>
+        {boss && (
+          <View style={styles.bossBox}>
+            <Text style={styles.bossName}>{ENEMIES[boss.kind].name}</Text>
+            <View style={styles.bar}>
+              <View style={[styles.bossFill, { width: `${Math.max(0, boss.hp / boss.maxHp) * 100}%` }]} />
+            </View>
+          </View>
+        )}
         {hint && <Text style={styles.hint}>{hint}</Text>}
       </View>
 
@@ -227,9 +254,11 @@ const styles = StyleSheet.create({
   tile: { position: 'absolute', width: TILE, height: TILE },
   glow: { position: 'absolute', backgroundColor: 'rgba(255,190,90,0.10)' },
   ember: { position: 'absolute', width: 14, height: 18 },
-  wisp: { position: 'absolute', width: 44, height: 44 },
+  enemy: { position: 'absolute' },
+  fill: { position: 'absolute', left: 0, top: 0, width: '100%', height: '100%' },
+  frozen: { opacity: 0.8 },
   slowed: { opacity: 0.65 },
-  burst: { position: 'absolute', width: 40, height: 40 },
+  burst: { position: 'absolute' },
   lantern: { position: 'absolute', width: 76, height: 116 },
   flame: { position: 'absolute', width: 36, height: 44 },
   leadFlame: { position: 'absolute', width: 48, height: 56 },
@@ -242,6 +271,9 @@ const styles = StyleSheet.create({
   bar: { flex: 1, height: 10, borderRadius: 5, backgroundColor: 'rgba(255,255,255,0.15)', overflow: 'hidden' },
   lightFill: { height: '100%', backgroundColor: '#ffc24a' },
   emberFill: { height: '100%', backgroundColor: '#ff6a00' },
+  bossBox: { marginTop: 6, gap: 4 },
+  bossName: { color: '#e9d8ff', fontWeight: '800', textAlign: 'center' },
+  bossFill: { height: '100%', backgroundColor: '#9b5cff' },
   hint: { color: '#ffffff', textAlign: 'center', marginTop: 10, fontSize: 16, fontWeight: '600' },
   overlay: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(8,4,28,0.86)', justifyContent: 'center', padding: 24, gap: 12 },
   overlayTitle: { color: '#ffe3a8', fontSize: 30, fontWeight: '800', textAlign: 'center' },

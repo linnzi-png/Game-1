@@ -1,5 +1,7 @@
 import {
   type Enemy,
+  type EnemyKind,
+  makeEnemy,
   ENEMY_CONTACT_DAMAGE,
   FIRST_LEVEL_XP,
   LEAD_RADIUS,
@@ -15,8 +17,10 @@ import {
   swapLead,
 } from '../sim';
 
-function enemyAt(s: RunState, x: number, y: number, hp = 20): Enemy {
-  const e: Enemy = { id: s.nextId++, x, y, hp, maxHp: hp, slow: 0, burn: 0, hitFlash: 0, redCooldown: 0, blueCooldown: 0 };
+function enemyAt(s: RunState, x: number, y: number, hp = 20, kind: EnemyKind = 'wisp'): Enemy {
+  const e = makeEnemy(s, kind, x, y);
+  e.hp = hp;
+  e.maxHp = hp;
   s.enemies.push(e);
   return e;
 }
