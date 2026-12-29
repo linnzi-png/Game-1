@@ -107,6 +107,20 @@ export const UI_SIZE = {
   results: { w: 760, h: 780, content: [64, 128, 632, 532] },
 } as const;
 
+/** Phase 3 ability icons, used as power indicators (look only, not buttons), and the milestone banners. */
+export const POWER_ART = {
+  fire: require('../../assets/ui/ability-fire.png'),
+  ice: require('../../assets/ui/ability-ice.png'),
+  combo: require('../../assets/ui/ability-combo.png'),
+  dim: require('../../assets/ui/ability-cooldown.png'),
+} as const;
+export const MILESTONE_ART = {
+  incoming: require('../../assets/ui/milestone-incoming.png'),
+  complete: require('../../assets/ui/milestone-complete.png'),
+} as const;
+/** Milestone banner: 412 x 96 points, text goes in [96, 20, 285, 56]. */
+export const MILESTONE_SIZE = { w: 412, h: 96, text: [96, 20, 285, 56] } as const;
+
 /** Phase 4 environment art (Linnzi), trimmed and sized by tools/prepare_phase4_art.py. */
 export const WORLD_ART = {
   props: {
@@ -118,6 +132,20 @@ export const WORLD_ART = {
     boulder: require('../../assets/world/boulder.png'),
     arch: require('../../assets/world/arch.png'),
     runeStone: require('../../assets/world/rune-stone.png'),
+    pot: require('../../assets/world/pot-intact.png'),
+  },
+  potBroken: require('../../assets/world/pot-broken.png'),
+  chest: {
+    closed: require('../../assets/world/chest-closed.png'),
+    opening: require('../../assets/world/chest-opening.png'),
+    open: require('../../assets/world/chest-open.png'),
+  },
+  portal: require('../../assets/world/portal.png'),
+  ground: {
+    woodland: require('../../assets/lantern/forest-ground.jpg'),
+    frost: require('../../assets/world/frost-ground.jpg'),
+    ember: require('../../assets/world/ember-ground.jpg'),
+    longNight: require('../../assets/lantern/forest-ground.jpg'),
   },
   decals: {
     stones: require('../../assets/world/stepping-stones.png'),

@@ -34,7 +34,7 @@ describe('scenery', () => {
         }
         if (c.decal) kinds.add(c.decal.kind);
       }
-    expect(kinds).toEqual(new Set(['tree', 'mushrooms', 'bush', 'crystals', 'log', 'boulder', 'arch', 'runeStone', 'stones', 'darkness']));
+    expect(kinds).toEqual(new Set(['tree', 'mushrooms', 'bush', 'crystals', 'log', 'boulder', 'arch', 'runeStone', 'pot', 'stones', 'darkness']));
     expect(props / (n * n)).toBeGreaterThan(0.4);
     expect(props / (n * n)).toBeLessThan(0.6);
   });

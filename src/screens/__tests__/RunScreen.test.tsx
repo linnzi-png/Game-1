@@ -16,7 +16,7 @@ async function renderRun(run = newRun(1)) {
 
 it('starts a run with the dawn timer and the first hint', async () => {
   await renderRun();
-  expect(screen.getByText('3:00 until dawn')).toBeTruthy();
+  expect(screen.getByText('10:00 until dawn')).toBeTruthy();
   expect(screen.getByText('Drag anywhere to move the lantern')).toBeTruthy();
   expect(screen.getByLabelText('Fuzzy Sprite: swap flames')).toBeTruthy();
 });
@@ -42,7 +42,7 @@ it('shows the lose screen and starts a fresh run on Play again', async () => {
   expect(screen.getByText('Survived 1:05 · 12 shadows · level 1')).toBeTruthy();
   await fireEvent.press(screen.getByText('Play again'));
   expect(screen.queryByText('The lantern went out')).toBeNull();
-  expect(screen.getByText('3:00 until dawn')).toBeTruthy();
+  expect(screen.getByText('10:00 until dawn')).toBeTruthy();
 });
 
 it('shows the boss name and health bar while a boss is out', async () => {
@@ -99,8 +99,8 @@ it('pauses the run and resumes it', async () => {
 
 it('shows the warning banner during the owl arrival', async () => {
   const run = newRun(1);
-  run.time = 75.5;
-  run.owlArrived = true;
+  run.time = 240.5;
+  run.spawnTimer = 1e9;
   await renderRun(run);
   expect(screen.getByText('The Hollow Owl is coming!')).toBeTruthy();
 });
@@ -118,4 +118,28 @@ it('draws the lantern light pool and forest scenery around the lantern', async (
   await renderRun();
   expect(screen.getByTestId('light-pool')).toBeTruthy();
   expect(screen.queryAllByTestId(/^prop-/).length).toBeGreaterThan(0);
+});
+
+it('shows the new biome on a milestone banner, and lights powers as they are earned', async () => {
+  const run = newRun(1);
+  run.spawnTimer = 1e9;
+  run.time = 151;
+  await renderRun(run);
+  expect(screen.getByText('Frozen Hollow: Ice is stronger here')).toBeTruthy();
+  expect(screen.getByLabelText('Fire power')).toBeTruthy();
+  expect(screen.getByLabelText('Ice power, not yet')).toBeTruthy();
+  expect(screen.getByLabelText('Combo power, not yet')).toBeTruthy();
+});
+
+it('draws a chest with its rarity, a portal, and the chest reward banner', async () => {
+  const run = newRun(1);
+  run.spawnTimer = 1e9;
+  run.time = 30;
+  run.chests.push({ id: 900, x: 150, y: 0, rarity: 'epic', openedAt: -1 });
+  run.portals.push({ id: 901, x: -150, y: 0, age: 0.5, spawns: [], done: false });
+  run.lastReward = { text: 'Fire Power +1', rarity: 'epic', at: 29.5 };
+  await renderRun(run);
+  expect(screen.getByLabelText('Epic chest')).toBeTruthy();
+  expect(screen.getByTestId('portal')).toBeTruthy();
+  expect(screen.getByText('Epic chest: Fire Power +1')).toBeTruthy();
 });

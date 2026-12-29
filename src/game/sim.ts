@@ -4,6 +4,8 @@
  * World units are screen points; the lantern starts at (0, 0).
  */
 
+import { BREAKABLE, breakablesNear, COLLIDERS, type PropKind, pushOutOfSolids } from './scenery';
+
 export type FlameKind = 'red' | 'blue';
 export type CardId = 'blueFlame' | 'biggerFlames' | 'deepFreeze' | 'combo' | 'emberMagnet' | 'brighterLantern' | 'revive';
 export type Status = 'playing' | 'choosing' | 'lost' | 'won';
@@ -32,6 +34,8 @@ export interface Enemy {
   callTimer: number;
   /** Hollow Owl only: circling, diving at the lantern, or flying back out. */
   mode: 'circle' | 'swoop' | 'retreat';
+  /** A tougher, bigger version that comes out of portal ambushes. */
+  elite: boolean;
 }
 
 export interface EnemyStats {
@@ -55,8 +59,8 @@ export const ENEMIES: Record<EnemyKind, EnemyStats> = {
   blob: { name: 'Gloom Blob', speed: 24, hpMul: 2.6, contact: 14, radius: 28, boss: false, embers: 2 },
   blobling: { name: 'Gloom Blob', speed: 34, hpMul: 0.8, contact: 6, radius: 18, boss: false, embers: 1 },
   shade: { name: 'Smother Shade', speed: 34, hpMul: 1.3, contact: 10, radius: 24, boss: false, embers: 2 },
-  owl: { name: 'Hollow Owl', speed: 70, hpMul: 0, flatHp: 260, contact: 15, radius: 50, boss: true, embers: 12 },
-  longNight: { name: 'The Long Night', speed: 14, hpMul: 0, flatHp: 900, contact: 0, radius: 110, boss: true, embers: 25 },
+  owl: { name: 'Hollow Owl', speed: 70, hpMul: 8, contact: 15, radius: 50, boss: true, embers: 12 },
+  longNight: { name: 'The Long Night', speed: 14, hpMul: 0, flatHp: 1600, contact: 0, radius: 110, boss: true, embers: 25 },
 };
 /** Light lost when a Shadow Wisp reaches the lantern. */
 export const ENEMY_CONTACT_DAMAGE = ENEMIES.wisp.contact;
@@ -77,6 +81,27 @@ export interface Burst {
 
 export const BURST_SECONDS: Record<BurstKind, number> = { fire: 0.3, ice: 0.4, steam: 0.5 };
 
+export interface Chest {
+  id: number;
+  x: number;
+  y: number;
+  rarity: Rarity;
+  /** Run time it was opened, or -1 while closed. */
+  openedAt: number;
+}
+
+/** A portal opens, warns for PORTAL_WARN seconds, lets its shadows out, then closes. */
+export interface Portal {
+  id: number;
+  x: number;
+  y: number;
+  age: number;
+  spawns: { kind: EnemyKind; elite: boolean }[];
+  done: boolean;
+}
+
+export type BiomeId = 'woodland' | 'frost' | 'ember' | 'longNight';
+
 export interface RunState {
   time: number;
   status: Status;
@@ -95,9 +120,18 @@ export interface RunState {
   cards: Record<CardId, number>;
   choices: CardId[];
   spawnTimer: number;
-  /** Bosses arrive once per run. */
-  owlArrived: boolean;
-  nightArrived: boolean;
+  chests: Chest[];
+  portals: Portal[];
+  /** Keys of crystals and rune pots that have been broken (see scenery.ts). */
+  broken: Record<string, true>;
+  /** Crystals' health once they have been hit. */
+  propHp: Record<string, number>;
+  /** Run time each breakable prop can next be hit. */
+  propReadyAt: Record<string, number>;
+  /** Run time a rare chest's elemental surge ends. */
+  surgeUntil: number;
+  /** The last chest opened, for the reward banner. */
+  lastReward: { text: string; rarity: Rarity; at: number } | null;
   /** The Revive card has been used up. */
   revived: boolean;
   /** Run time when Revive relit the lantern (-1 if it hasn't). */
@@ -108,7 +142,25 @@ export interface RunState {
   seed: number;
 }
 
-export const RUN_LENGTH = 180; // seconds of survival for dawn (a win)
+export const RUN_LENGTH = 600; // seconds of survival for dawn (a win)
+
+/**
+ * The run's timeline. One continuous run through four biomes; every time here
+ * is in seconds and can be changed in one place.
+ */
+export const BIOMES: { id: BiomeId; name: string; from: number; blurb: string }[] = [
+  { id: 'woodland', name: 'Enchanted Woodland', from: 0, blurb: '' },
+  { id: 'frost', name: 'Frozen Hollow', from: 150, blurb: 'Ice is stronger here' },
+  { id: 'ember', name: 'Emberwood', from: 300, blurb: 'Fire is stronger here' },
+  { id: 'longNight', name: 'The Long Night', from: 450, blurb: 'Darker, and shadows are faster' },
+];
+/** Hollow Owl (mini-boss) arrivals, and The Long Night (final boss). */
+export const MINI_BOSS_AT = [240, 390];
+/** Portal ambushes: a pack of shadows and one elite. */
+export const AMBUSH_AT = [100, 200, 280, 350, 420, 520, 570];
+/** Survival milestones that may leave a chest (each biome change). */
+export const MILESTONE_CHEST_AT = [150, 300, 450];
+export const MILESTONE_CHEST_CHANCE = 0.6;
 export const LANTERN_RADIUS = 46;
 export const MOVE_SPEED = 70;
 export const SWAP_COOLDOWN = 1.5;
@@ -122,11 +174,41 @@ export const EMBER_PULL_SPEED = 260;
 export const FIRST_LEVEL_XP = 3;
 export const MAX_CARD_LEVEL = 5;
 /** When each new shadow starts showing up, in seconds into the run. */
-export const MOTH_FROM = 20;
-export const BLOB_FROM = 45;
-export const SHADE_FROM = 70;
-export const OWL_AT = 75;
-export const LONG_NIGHT_AT = 135;
+export const MOTH_FROM = 50;
+export const BLOB_FROM = 120;
+export const SHADE_FROM = 200;
+export const OWL_AT = MINI_BOSS_AT[0];
+export const LONG_NIGHT_AT = 480;
+/** Everyday spawning pauses while this many shadows are out (ambushes and bosses still come). Keeps phones smooth. */
+export const MAX_ENEMIES = 140;
+export const PORTAL_WARN = 2;
+export const PORTAL_LINGER = 3;
+export const PORTAL_DISTANCE = 240;
+export const AMBUSH_SIZE = 4;
+export const ELITE_HP = 4;
+export const ELITE_SIZE = 1.35;
+export const ELITE_EMBERS = 3;
+export const CHEST_OPEN_RADIUS = 70;
+export const CHEST_OPEN_SECONDS = 1.2;
+export const MAX_CHESTS = 3;
+export const SURGE_SECONDS = 20;
+export const SURGE_MUL = 1.5;
+export const POT_HEAL_CHANCE = 0.2;
+export const POT_HEAL = 15;
+/** Chance a chest drops from an everyday shadow, and from an elite. */
+export const CHEST_DROP_CHANCE = 0.002;
+export const ELITE_CHEST_CHANCE = 0.1;
+/** Chest rarity odds (weights) by where the chest came from. */
+export const CHEST_ODDS: Record<'enemy' | 'milestone' | 'miniBoss' | 'boss', Record<Rarity, number>> = {
+  enemy: { common: 70, rare: 25, epic: 5, legendary: 0 },
+  milestone: { common: 50, rare: 40, epic: 10, legendary: 0 },
+  miniBoss: { common: 0, rare: 55, epic: 35, legendary: 10 },
+  boss: { common: 0, rare: 0, epic: 60, legendary: 40 },
+};
+/** Biome bonuses. */
+export const FROST_BONUS = 1.5;
+export const EMBER_BONUS = 1.3;
+export const NIGHT_SPEED = 1.2;
 /** Smother Shade stops this far out and drains light from there. */
 export const SHADE_RANGE = 170;
 export const SHADE_DRAIN = 2; // light per second, per shade
@@ -180,8 +262,13 @@ export function newRun(seed = Date.now()): RunState {
     cards: { blueFlame: 0, biggerFlames: 0, deepFreeze: 0, combo: 0, emberMagnet: 0, brighterLantern: 0, revive: 0 },
     choices: [],
     spawnTimer: 1,
-    owlArrived: false,
-    nightArrived: false,
+    chests: [],
+    portals: [],
+    broken: {},
+    propHp: {},
+    propReadyAt: {},
+    surgeUntil: -1,
+    lastReward: null,
     revived: false,
     revivedAt: -1,
     embersCollected: 0,
@@ -192,16 +279,24 @@ export function newRun(seed = Date.now()): RunState {
 
 // ---- Derived numbers -------------------------------------------------------
 
-export const redDamage = (s: RunState) => 10 * (1 + 0.4 * s.cards.biggerFlames);
-export const burnSeconds = (s: RunState) => 1.5 + 0.5 * s.cards.biggerFlames;
+export function biomeAt(t: number) {
+  let b = BIOMES[0];
+  for (const x of BIOMES) if (t >= x.from) b = x;
+  return b;
+}
+const surge = (s: RunState) => (s.time < s.surgeUntil ? SURGE_MUL : 1);
+export const redDamage = (s: RunState) => 10 * (1 + 0.4 * s.cards.biggerFlames) * surge(s) * (biomeAt(s.time).id === 'ember' ? EMBER_BONUS : 1);
+export const burnSeconds = (s: RunState) => 1.5 + 0.5 * s.cards.biggerFlames + (biomeAt(s.time).id === 'ember' ? 0.5 : 0);
 export const BURN_DPS = 4;
-export const blueDamage = () => 4;
-export const slowSeconds = (s: RunState) => 1.5 + 0.5 * s.cards.deepFreeze;
+export const blueDamage = (s: RunState) => 4 * surge(s) * (biomeAt(s.time).id === 'frost' ? FROST_BONUS : 1);
+export const slowSeconds = (s: RunState) => 1.5 + 0.5 * s.cards.deepFreeze + (biomeAt(s.time).id === 'frost' ? 0.5 : 0);
 export const slowFactor = (s: RunState) => Math.max(0.15, 0.5 - 0.07 * s.cards.deepFreeze);
 export const magnetRadius = (s: RunState) => 90 + 45 * s.cards.emberMagnet;
-export const spawnInterval = (t: number) => Math.max(0.3, 1.4 - t * 0.012);
-export const enemyHp = (t: number) => 14 + t * 0.25;
-export const freezeSeconds = (s: RunState) => 1 + 0.25 * s.cards.deepFreeze;
+export const spawnInterval = (t: number) => Math.max(0.45, 1.4 - t * 0.0028);
+export const enemyHp = (t: number) => 14 + t * 0.1;
+export const freezeSeconds = (s: RunState) => 1 + 0.25 * s.cards.deepFreeze + (biomeAt(s.time).id === 'frost' ? 0.5 : 0);
+/** Body size, bigger for elites. */
+export const radiusOf = (e: Enemy) => ENEMIES[e.kind].radius * (e.elite ? ELITE_SIZE : 1);
 export const steamDamage = (s: RunState) => 20 + 10 * s.cards.combo;
 export const steamRadius = (s: RunState) => 70 + 10 * s.cards.combo;
 
@@ -211,9 +306,9 @@ export function bossOnField(s: RunState): Enemy | null {
 }
 
 /** Make a shadow of the given kind at (x, y). */
-export function makeEnemy(s: RunState, kind: EnemyKind, x: number, y: number): Enemy {
+export function makeEnemy(s: RunState, kind: EnemyKind, x: number, y: number, elite = false): Enemy {
   const stats = ENEMIES[kind];
-  const hp = stats.flatHp ?? enemyHp(s.time) * stats.hpMul;
+  const hp = (stats.flatHp ?? enemyHp(s.time) * stats.hpMul) * (elite ? ELITE_HP : 1);
   return {
     id: s.nextId++,
     kind,
@@ -231,6 +326,7 @@ export function makeEnemy(s: RunState, kind: EnemyKind, x: number, y: number): E
     actTimer: OWL_SWOOP_EVERY,
     callTimer: kind === 'longNight' ? LONG_NIGHT_SPAWN_EVERY : OWL_CALL_EVERY,
     mode: 'circle',
+    elite,
   };
 }
 
@@ -274,24 +370,33 @@ export function swapLead(s: RunState): boolean {
 
 export function chooseCard(s: RunState, card: CardId): void {
   if (s.status !== 'choosing' || !s.choices.includes(card)) return;
+  applyCard(s, card);
+  s.choices = [];
+  s.status = 'playing';
+}
+
+/** Give one level of a card. */
+function applyCard(s: RunState, card: CardId): void {
   s.cards[card] += 1;
   if (card === 'blueFlame') s.flames = ['red', 'blue'];
   if (card === 'brighterLantern') {
     s.lantern.maxLight += 20;
     s.lantern.light = Math.min(s.lantern.maxLight, s.lantern.light + 30);
   }
-  s.choices = [];
-  s.status = 'playing';
 }
 
 /** Up to 3 cards. The first level-up always offers Blue Flame (it teaches the second weapon). */
-export function rollChoices(s: RunState): CardId[] {
+function openCards(s: RunState): CardId[] {
   const needsBlue: CardId[] = ['deepFreeze', 'combo'];
-  const open = (Object.keys(CARD_INFO) as CardId[]).filter((c) => {
+  return (Object.keys(CARD_INFO) as CardId[]).filter((c) => {
     if (ONE_TIME.includes(c)) return s.cards[c] === 0;
     if (needsBlue.includes(c) && s.cards.blueFlame === 0) return false;
     return s.cards[c] < MAX_CARD_LEVEL;
   });
+}
+
+export function rollChoices(s: RunState): CardId[] {
+  const open = openCards(s);
   const picked: CardId[] = [];
   if (open.includes('blueFlame')) picked.push('blueFlame');
   const rest = open.filter((c) => !picked.includes(c));
@@ -312,15 +417,20 @@ export function step(s: RunState, dt: number, move: { x: number; y: number } = {
 
   const len = Math.hypot(move.x, move.y);
   if (len > 0) {
-    s.lantern.x += (move.x / len) * MOVE_SPEED * dt;
-    s.lantern.y += (move.y / len) * MOVE_SPEED * dt;
+    const p = pushOutOfSolids(s.lantern.x + (move.x / len) * MOVE_SPEED * dt, s.lantern.y + (move.y / len) * MOVE_SPEED * dt, LANTERN_RADIUS, s.broken);
+    s.lantern.x = p.x;
+    s.lantern.y = p.y;
   }
 
+  timeline(s, s.time - dt);
   spawn(s, dt);
+  stepPortals(s, dt);
   moveEnemies(s, dt);
   hitWithFlames(s);
+  hitProps(s);
   removeDead(s);
   pullEmbers(s, dt);
+  openChests(s);
   for (const b of s.bursts) b.age += dt;
   s.bursts = s.bursts.filter((b) => b.age < BURST_SECONDS[b.kind]);
 
@@ -344,20 +454,134 @@ function edgePoint(s: RunState) {
   return { x: s.lantern.x + Math.cos(a) * SPAWN_DISTANCE, y: s.lantern.y + Math.sin(a) * SPAWN_DISTANCE };
 }
 
+/** A clear spot at distance d from the lantern, in a random direction. */
+function nearPoint(s: RunState, d: number, r: number) {
+  const a = random(s) * Math.PI * 2;
+  return pushOutOfSolids(s.lantern.x + Math.cos(a) * d, s.lantern.y + Math.sin(a) * d, r, s.broken);
+}
+
+/** Fire the timeline's events whose time falls in (prev, now]. */
+function timeline(s: RunState, prev: number) {
+  const hits = (at: number) => prev < at && s.time >= at;
+  for (const at of MINI_BOSS_AT) if (hits(at)) openPortal(s, [{ kind: 'owl', elite: false }]);
+  if (hits(LONG_NIGHT_AT)) openPortal(s, [{ kind: 'longNight', elite: false }]);
+  for (const at of AMBUSH_AT) {
+    if (!hits(at)) continue;
+    const pack: Portal['spawns'] = [];
+    for (let i = 0; i < AMBUSH_SIZE; i++) pack.push({ kind: pickKind(s), elite: false });
+    pack.push({ kind: pickKind(s), elite: true });
+    openPortal(s, pack);
+  }
+  for (const at of MILESTONE_CHEST_AT) {
+    if (hits(at) && random(s) < MILESTONE_CHEST_CHANCE) {
+      const p = nearPoint(s, 150, 30);
+      dropChest(s, p.x, p.y, 'milestone');
+    }
+  }
+}
+
+export function openPortal(s: RunState, spawns: Portal['spawns']): Portal {
+  const p = nearPoint(s, PORTAL_DISTANCE, 40);
+  const portal = { id: s.nextId++, x: p.x, y: p.y, age: 0, spawns, done: false };
+  s.portals.push(portal);
+  return portal;
+}
+
+function stepPortals(s: RunState, dt: number) {
+  for (const p of s.portals) {
+    p.age += dt;
+    if (!p.done && p.age >= PORTAL_WARN) {
+      p.done = true;
+      p.spawns.forEach((sp, i) => {
+        const a = (i / p.spawns.length) * Math.PI * 2;
+        const r = p.spawns.length > 1 ? 30 : 0;
+        s.enemies.push(makeEnemy(s, sp.kind, p.x + Math.cos(a) * r, p.y + Math.sin(a) * r, sp.elite));
+      });
+    }
+  }
+  s.portals = s.portals.filter((p) => p.age < PORTAL_WARN + PORTAL_LINGER);
+}
+
+function rollRarity(s: RunState, from: keyof typeof CHEST_ODDS): Rarity {
+  const odds = CHEST_ODDS[from];
+  const total = Object.values(odds).reduce((a, b) => a + b, 0);
+  let r = random(s) * total;
+  for (const k of ['common', 'rare', 'epic', 'legendary'] as Rarity[]) {
+    r -= odds[k];
+    if (r < 0) return k;
+  }
+  return 'common';
+}
+
+export function dropChest(s: RunState, x: number, y: number, from: keyof typeof CHEST_ODDS): Chest | null {
+  if (s.chests.filter((c) => c.openedAt < 0).length >= MAX_CHESTS) return null;
+  const chest = { id: s.nextId++, x, y, rarity: rollRarity(s, from), openedAt: -1 };
+  s.chests.push(chest);
+  return chest;
+}
+
+function openChests(s: RunState) {
+  for (const c of s.chests) {
+    if (c.openedAt < 0 && Math.hypot(c.x - s.lantern.x, c.y - s.lantern.y) <= CHEST_OPEN_RADIUS) {
+      c.openedAt = s.time;
+      s.lastReward = { text: openChest(s, c.rarity), rarity: c.rarity, at: s.time };
+    }
+  }
+  s.chests = s.chests.filter((c) => c.openedAt < 0 || s.time - c.openedAt < CHEST_OPEN_SECONDS);
+}
+
+const heal = (s: RunState, amount: number) => {
+  s.lantern.light = Math.min(s.lantern.maxLight, s.lantern.light + amount);
+};
+
+/** Give a chest's reward and say what it was. */
+export function openChest(s: RunState, rarity: Rarity): string {
+  const freeCard = () => {
+    const open = openCards(s);
+    if (open.length === 0) return null;
+    const c = open[Math.floor(random(s) * open.length)];
+    applyCard(s, c);
+    return CARD_INFO[c].title;
+  };
+  if (rarity === 'common') {
+    if (random(s) < 0.5) {
+      s.xp += 6;
+      s.embersCollected += 6;
+      return '+6 embers';
+    }
+    heal(s, s.lantern.maxLight * 0.25);
+    return 'The lantern brightens';
+  }
+  if (rarity === 'rare') {
+    s.surgeUntil = s.time + SURGE_SECONDS;
+    return 'Elemental surge! Flames hit harder';
+  }
+  if (rarity === 'epic') {
+    const c = freeCard();
+    if (c) return `${c} +1`;
+    heal(s, s.lantern.maxLight);
+    return 'Full light!';
+  }
+  const pick = random(s);
+  if (pick < 1 / 3 && (s.cards.revive === 0 || s.revived)) {
+    if (s.cards.revive === 0) s.cards.revive = 1;
+    s.revived = false;
+    return 'Extra life!';
+  }
+  if (pick < 2 / 3) {
+    const a = freeCard();
+    const b = freeCard();
+    if (a) return b ? `${a} +1, ${b} +1` : `${a} +1`;
+  }
+  heal(s, s.lantern.maxLight);
+  return 'Full light!';
+}
+
 function spawn(s: RunState, dt: number) {
-  if (!s.owlArrived && s.time >= OWL_AT) {
-    s.owlArrived = true;
-    const p = edgePoint(s);
-    s.enemies.push(makeEnemy(s, 'owl', p.x, p.y));
-  }
-  if (!s.nightArrived && s.time >= LONG_NIGHT_AT) {
-    s.nightArrived = true;
-    const p = edgePoint(s);
-    s.enemies.push(makeEnemy(s, 'longNight', p.x, p.y));
-  }
   s.spawnTimer -= dt;
   while (s.spawnTimer <= 0) {
     s.spawnTimer += spawnInterval(s.time);
+    if (s.enemies.length >= MAX_ENEMIES) continue;
     const kind = pickKind(s);
     const p = edgePoint(s);
     s.enemies.push(makeEnemy(s, kind, p.x, p.y));
@@ -365,7 +589,9 @@ function spawn(s: RunState, dt: number) {
 }
 
 /** A flame or the lantern touches an enemy when their centres are this close. */
-const touchDistance = (e: Enemy, base: number) => base + ENEMIES[e.kind].radius - ENEMIES.wisp.radius;
+const touchDistance = (e: Enemy, base: number) => base + radiusOf(e) - ENEMIES.wisp.radius;
+/** Shadows that fly over rocks and logs. */
+const FLIES: EnemyKind[] = ['moth', 'owl', 'longNight'];
 
 function moveEnemies(s: RunState, dt: number) {
   const born: Enemy[] = []; // shadows called in this step join after everyone has moved
@@ -386,7 +612,7 @@ function moveEnemies(s: RunState, dt: number) {
     const dx = s.lantern.x - e.x;
     const dy = s.lantern.y - e.y;
     const d = Math.max(0.001, Math.hypot(dx, dy));
-    const speed = stats.speed * (e.slow > 0 ? slowFactor(s) : 1);
+    const speed = stats.speed * (e.slow > 0 ? slowFactor(s) : 1) * (biomeAt(s.time).id === 'longNight' ? NIGHT_SPEED : 1);
     const onLantern = d <= touchDistance(e, LANTERN_RADIUS);
 
     if (e.kind === 'owl') {
@@ -423,9 +649,23 @@ function moveEnemies(s: RunState, dt: number) {
       ux /= n;
       uy /= n;
     }
-    advance(e, ux, uy, speed * dt);
+    if (FLIES.includes(e.kind)) advance(e, ux, uy, speed * dt);
+    else walk(s, e, ux, uy, speed * dt);
   }
   s.enemies.push(...born);
+}
+
+/** Move on foot: slide round rocks and logs, and turn aside when stuck straight behind one. */
+function walk(s: RunState, e: Enemy, ux: number, uy: number, dist: number) {
+  const r = radiusOf(e) * 0.7;
+  const tryMove = (vx: number, vy: number) => pushOutOfSolids(e.x + vx * dist, e.y + vy * dist, r, s.broken);
+  let p = tryMove(ux, uy);
+  if (Math.hypot(p.x - e.x, p.y - e.y) < dist * 0.3) {
+    const side = e.id % 2 ? 1 : -1;
+    p = tryMove(-uy * side, ux * side);
+  }
+  e.x = p.x;
+  e.y = p.y;
 }
 
 function advance(e: Enemy, ux: number, uy: number, dist: number) {
@@ -491,7 +731,7 @@ function hitWithFlames(s: RunState) {
         s.bursts.push({ id: s.nextId++, kind: 'fire', x: e.x, y: e.y, age: 0 });
       } else if (f.kind === 'blue' && e.blueCooldown === 0) {
         const alreadySlowed = e.slow > 0;
-        e.hp -= blueDamage();
+        e.hp -= blueDamage(s);
         e.slow = slowSeconds(s);
         if (alreadySlowed && !ENEMIES[e.kind].boss) {
           e.frozen = freezeSeconds(s);
@@ -504,11 +744,43 @@ function hitWithFlames(s: RunState) {
   }
 }
 
+/** Where a breakable prop can be hit: the middle of its body. */
+function propCentre(p: { kind: PropKind; x: number; y: number }) {
+  return { x: p.x, y: p.y + (COLLIDERS[p.kind]?.dy ?? -22) };
+}
+const PROP_HIT_RADIUS = 30;
+
+/** Flames break crystals and rune pots they pass through. */
+function hitProps(s: RunState) {
+  for (const f of flamePositions(s)) {
+    for (const p of breakablesNear(f.x, f.y, 60)) {
+      if (s.broken[p.key] || (s.propReadyAt[p.key] ?? 0) > s.time) continue;
+      const c = propCentre(p);
+      if (Math.hypot(c.x - f.x, c.y - f.y) > FLAME_HIT_RADIUS + PROP_HIT_RADIUS) continue;
+      const info = BREAKABLE[p.kind]!;
+      const hp = (s.propHp[p.key] ?? info.hp) - (f.kind === 'red' ? redDamage(s) : blueDamage(s));
+      s.propReadyAt[p.key] = s.time + 0.35;
+      s.bursts.push({ id: s.nextId++, kind: f.kind === 'red' ? 'fire' : 'ice', x: c.x, y: c.y, age: 0 });
+      if (hp > 0) {
+        s.propHp[p.key] = hp;
+        continue;
+      }
+      s.broken[p.key] = true;
+      delete s.propHp[p.key];
+      for (let i = 0; i < info.embers; i++) {
+        const a = (i / info.embers) * Math.PI * 2;
+        s.embers.push({ id: s.nextId++, x: c.x + Math.cos(a) * 18, y: c.y + Math.sin(a) * 18 });
+      }
+      if (p.kind === 'pot' && random(s) < POT_HEAL_CHANCE) heal(s, POT_HEAL);
+    }
+  }
+}
+
 /** Fire meets ice: a blast of steam that hurts every shadow nearby. */
 function steamBlast(s: RunState, x: number, y: number) {
   const reach = steamRadius(s);
   for (const e of s.enemies) {
-    if (e.hp > 0 && Math.hypot(e.x - x, e.y - y) <= reach + ENEMIES[e.kind].radius) {
+    if (e.hp > 0 && Math.hypot(e.x - x, e.y - y) <= reach + radiusOf(e)) {
       e.hp -= steamDamage(s);
       e.hitFlash = 0.15;
     }
@@ -534,7 +806,10 @@ function removeDead(s: RunState) {
     if (e.hp > 0) alive.push(e);
     else if (e.hp !== -Infinity) {
       s.kills += 1;
-      const drops = ENEMIES[e.kind].embers;
+      const drops = ENEMIES[e.kind].embers * (e.elite ? ELITE_EMBERS : 1);
+      if (e.kind === 'owl') dropChest(s, e.x, e.y, 'miniBoss');
+      else if (e.kind === 'longNight') dropChest(s, e.x, e.y, 'boss');
+      else if (random(s) < (e.elite ? ELITE_CHEST_CHANCE : CHEST_DROP_CHANCE)) dropChest(s, e.x, e.y, 'enemy');
       for (let i = 0; i < drops; i++) {
         const a = (i / drops) * Math.PI * 2;
         const r = drops > 1 ? 10 + 4 * drops : 0;

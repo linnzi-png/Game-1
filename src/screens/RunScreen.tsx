@@ -4,12 +4,20 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   BURST_SECONDS,
   CARD_INFO,
+  AMBUSH_AT,
+  biomeAt,
+  BIOMES,
+  CHEST_OPEN_SECONDS,
   ENEMIES,
   LONG_NIGHT_AT,
-  OWL_AT,
+  MINI_BOSS_AT,
+  PORTAL_LINGER,
+  PORTAL_WARN,
+  type Rarity,
   type RunState,
   RUN_LENGTH,
   bossOnField,
+  radiusOf,
   chooseCard,
   flamePositions,
   lightFraction,
@@ -17,7 +25,7 @@ import {
   step,
   swapLead,
 } from '../game/sim';
-import { ART, BURST_ART, CARD_ART, ENEMY_ART, ICE_ART, RED_FLAME_FRAMES, UI, UI_SIZE, WORLD_ART } from '../game/sprites';
+import { ART, BURST_ART, CARD_ART, ENEMY_ART, ICE_ART, MILESTONE_ART, MILESTONE_SIZE, POWER_ART, RED_FLAME_FRAMES, UI, UI_SIZE, WORLD_ART } from '../game/sprites';
 import { type CellRange, cellsInView, DECAL_SIZE, PROP_SIZE, sceneryInCells } from '../game/scenery';
 
 const TICK = 1 / 60;
@@ -35,6 +43,23 @@ const enemyBox = (radius: number) => Math.round(radius * 2.2);
 const BURST_BOX = { fire: 40, ice: 52, steam: 150 } as const;
 const RED_FPS = 8;
 const NOTICE_SECONDS = 3;
+const MILESTONE_SECONDS = 3.5;
+const BIOME_FADE = 4;
+/** Chest glow colours, matching the upgrade card frames. */
+const RARITY_COLOR: Record<Rarity, string> = { common: '#d8d4e8', rare: '#5ab4e0', epic: '#c064d8', legendary: '#f0c050' };
+const RARITY_NAME: Record<Rarity, string> = { common: 'Common', rare: 'Rare', epic: 'Epic', legendary: 'Legendary' };
+const CHEST_W = 72;
+const PORTAL_W = 130;
+
+/** The milestone banner to show at time t, if any: new biomes, ambushes and bosses. */
+export function milestoneAt(t: number): { kind: 'incoming' | 'complete'; text: string } | null {
+  const within = (at: number) => t >= at && t < at + MILESTONE_SECONDS;
+  for (const at of MINI_BOSS_AT) if (within(at)) return { kind: 'incoming', text: 'The Hollow Owl is coming!' };
+  if (within(LONG_NIGHT_AT)) return { kind: 'incoming', text: 'The Long Night falls!' };
+  for (const at of AMBUSH_AT) if (within(at)) return { kind: 'incoming', text: 'Ambush! A portal opens' };
+  for (const b of BIOMES) if (b.from > 0 && within(b.from)) return { kind: 'complete', text: `${b.name}: ${b.blurb}` };
+  return null;
+}
 const ENEMY_BAR_W = 56;
 
 type Rect = readonly [number, number, number, number];
@@ -47,11 +72,18 @@ const Decals = memo(function Decals(range: CellRange) {
   });
 });
 
-/** Standing props in world space, back to front, each standing on its point. */
-const Props = memo(function Props(range: CellRange) {
+/**
+ * Standing props in world space, back to front, each standing on its point.
+ * Broken crystals are gone and broken pots show their broken art; brokenCount
+ * changes when something breaks, which is what makes this redraw.
+ */
+const Props = memo(function Props({ broken, brokenCount: _count, ...range }: CellRange & { broken: Record<string, true>; brokenCount: number }) {
   return sceneryInCells(range).props.map((p) => {
+    const gone = broken[p.key];
+    if (gone && p.kind === 'crystals') return null;
     const z = PROP_SIZE[p.kind];
-    return <Image key={p.key} testID={`prop-${p.kind}`} source={WORLD_ART.props[p.kind]} style={{ position: 'absolute', width: z.w, height: z.h, left: p.x - z.w / 2, top: p.y - z.h }} />;
+    const art = gone && p.kind === 'pot' ? WORLD_ART.potBroken : WORLD_ART.props[p.kind];
+    return <Image key={p.key} testID={`prop-${p.kind}${gone ? '-broken' : ''}`} source={art} style={{ position: 'absolute', width: z.w, height: z.h, left: p.x - z.w / 2, top: p.y - z.h }} />;
   });
 });
 
@@ -60,6 +92,31 @@ const Spores = memo(function Spores({ cols, rows }: { cols: number; rows: number
   const tiles = [];
   for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) tiles.push(<Image key={`${c},${r}`} source={WORLD_ART.spores} style={{ position: 'absolute', left: c * SPORE_W, top: r * SPORE_H, width: SPORE_W, height: SPORE_H, opacity: 0.8 }} />);
   return tiles;
+});
+
+/** Fire, ice and combo powers: lit once owned, bigger while boosted. Look only; they are not buttons. */
+const Powers = memo(function Powers(p: { bottom: number; ice: boolean; combo: boolean; fireBoost: boolean; iceBoost: boolean }) {
+  const list = [
+    { key: 'fire', label: 'Fire', art: POWER_ART.fire, on: true, boost: p.fireBoost },
+    { key: 'ice', label: 'Ice', art: POWER_ART.ice, on: p.ice, boost: p.iceBoost },
+    { key: 'combo', label: 'Combo', art: POWER_ART.combo, on: p.combo, boost: false },
+  ];
+  return (
+    <View pointerEvents="none" style={[styles.powers, { bottom: p.bottom }]}>
+      {list.map((x) => (
+        <View
+          key={x.key}
+          testID={`power-${x.key}`}
+          accessible
+          accessibilityLabel={`${x.label} power${x.on ? (x.boost ? ', boosted' : '') : ', not yet'}`}
+          style={[styles.power, x.boost && styles.powerBoost]}
+        >
+          <Image source={x.art} style={styles.fill} />
+          {!x.on && <Image source={POWER_ART.dim} style={[styles.fill, { opacity: 0.75 }]} />}
+        </View>
+      ))}
+    </View>
+  );
 });
 
 /** A frame image with a fill strip clipped to `fraction`, all scaled to `width`. */
@@ -159,6 +216,10 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
   const oy = -(((s.lantern.y - cy) % TILE) + TILE) % TILE;
   const tiles = [];
   for (let x = ox; x < size.w; x += TILE) for (let y = oy; y < size.h; y += TILE) tiles.push({ x, y });
+  const biome = biomeAt(s.time);
+  const groundFrom = biomeAt(biome.from - 0.001).id;
+  const groundFade = biome.from === 0 ? 1 : Math.min(1, (s.time - biome.from) / BIOME_FADE);
+  const brokenCount = Object.keys(s.broken).length;
   const cells = cellsInView(s.lantern.x - cx, s.lantern.y - cy, s.lantern.x - cx + size.w, s.lantern.y - cy + size.h);
   // Scenery sits in world space inside one moving layer, so a frame only moves the layer.
   const worldShift = { transform: [{ translateX: cx - s.lantern.x }, { translateY: cy - s.lantern.y }] };
@@ -175,7 +236,7 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
   const sy = -((((s.lantern.y * 0.3 + s.time * 10) % SPORE_H) + SPORE_H) % SPORE_H);
   const sporeCols = Math.ceil(size.w / SPORE_W) + 1;
   const sporeRows = Math.ceil(size.h / SPORE_H) + 1;
-  const poolW = 280 + 420 * light;
+  const poolW = (280 + 420 * light) * (biome.id === 'longNight' ? 0.75 : 1);
 
   const lanternArt = light > 0.6 ? ART.lanternHealthy : light > 0.25 ? ART.lanternDamaged : ART.lanternCritical;
   const fuzzyArt =
@@ -187,8 +248,7 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
 
   let notice: { kind: 'warning' | 'reward' | 'tutorial'; text: string } | null = null;
   if (s.status === 'playing') {
-    if (s.time >= OWL_AT && s.time < OWL_AT + NOTICE_SECONDS) notice = { kind: 'warning', text: 'The Hollow Owl is coming!' };
-    else if (s.time >= LONG_NIGHT_AT && s.time < LONG_NIGHT_AT + NOTICE_SECONDS) notice = { kind: 'warning', text: 'The Long Night falls!' };
+    if (s.lastReward && s.time - s.lastReward.at < NOTICE_SECONDS) notice = { kind: 'reward', text: `${RARITY_NAME[s.lastReward.rarity]} chest: ${s.lastReward.text}` };
     else if (s.revivedAt >= 0 && s.time - s.revivedAt < NOTICE_SECONDS) notice = { kind: 'reward', text: 'Revive! The lantern relit.' };
     else if (s.time < 6) notice = { kind: 'tutorial', text: 'Drag anywhere to move the lantern' };
     else if (blueSince.current !== null && s.time - blueSince.current < 6) notice = { kind: 'tutorial', text: 'Tap Fuzzy Sprite to swap which flame leads' };
@@ -217,6 +277,11 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
   const cardK = cardW / UI_SIZE.card.w;
   const noticeW = Math.min(hudW, 360);
   const noticeK = noticeW / UI_SIZE.notice.w;
+  const mileK = noticeW / MILESTONE_SIZE.w;
+  const milestone = s.status === 'playing' ? milestoneAt(s.time) : null;
+  const boosted = s.time < s.surgeUntil;
+  const fireBoost = boosted || biome.id === 'ember';
+  const iceBoost = s.cards.blueFlame > 0 && (boosted || biome.id === 'frost');
   const panelW = Math.min(hudW, 380);
   const panelK = panelW / UI_SIZE.results.w;
   const scaled = (r: readonly number[], k: number) => ({ position: 'absolute' as const, left: r[0] * k, top: r[1] * k, width: r[2] * k, height: r[3] * k });
@@ -228,8 +293,12 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
       {...pan.panHandlers}
     >
       {tiles.map((t) => (
-        <Image key={`${t.x},${t.y}`} source={ART.ground} style={[styles.tile, { left: t.x, top: t.y }]} />
+        <Image key={`${t.x},${t.y}`} source={WORLD_ART.ground[groundFrom]} style={[styles.tile, { left: t.x, top: t.y }]} />
       ))}
+      {groundFade < 1 &&
+        tiles.map((t) => (
+          <Image key={`n${t.x},${t.y}`} source={WORLD_ART.ground[biome.id]} style={[styles.tile, { left: t.x, top: t.y, opacity: groundFade }]} />
+        ))}
 
       <View pointerEvents="none" style={[styles.layer, worldShift]}>
         <Decals i0={cells.i0} i1={cells.i1} j0={cells.j0} j1={cells.j1} />
@@ -242,7 +311,23 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
       />
 
       <View pointerEvents="none" style={[styles.layer, worldShift]}>
-        <Props i0={cells.i0} i1={cells.i1} j0={cells.j0} j1={cells.j1} />
+        <Props i0={cells.i0} i1={cells.i1} j0={cells.j0} j1={cells.j1} broken={s.broken} brokenCount={brokenCount} />
+        {s.portals.map((p) => {
+          const grow = Math.min(1, p.age / PORTAL_WARN);
+          const fade = Math.min(1, (PORTAL_WARN + PORTAL_LINGER - p.age) / 1);
+          const w = PORTAL_W * (0.4 + 0.6 * grow);
+          return <Image key={p.id} testID="portal" source={WORLD_ART.portal} style={{ position: 'absolute', width: w, height: w, left: p.x - w / 2, top: p.y - w / 2, opacity: fade }} />;
+        })}
+        {s.chests.map((c) => {
+          const art = c.openedAt < 0 ? WORLD_ART.chest.closed : s.time - c.openedAt < CHEST_OPEN_SECONDS / 3 ? WORLD_ART.chest.opening : WORLD_ART.chest.open;
+          const glow = CHEST_W * 2.2;
+          return (
+            <View key={c.id} testID={`chest-${c.rarity}`} accessibilityLabel={`${RARITY_NAME[c.rarity]} chest`}>
+              <Image source={WORLD_ART.lightPool} tintColor={RARITY_COLOR[c.rarity]} style={{ position: 'absolute', width: glow, height: glow * 0.75, left: c.x - glow / 2, top: c.y - glow * 0.375, opacity: 0.9 }} />
+              <Image source={art} style={{ position: 'absolute', width: CHEST_W, height: CHEST_W, left: c.x - CHEST_W / 2, top: c.y - CHEST_W * 0.8 }} />
+            </View>
+          );
+        })}
       </View>
 
       {s.embers.map((m) => (
@@ -250,7 +335,7 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
       ))}
 
       {s.enemies.map((e) => {
-        const box = enemyBox(ENEMIES[e.kind].radius);
+        const box = enemyBox(radiusOf(e));
         const art = ENEMY_ART[e.kind];
         return (
           <View
@@ -309,7 +394,7 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
         <Image key={`f${f.key}`} source={WORLD_ART.fog} pointerEvents="none" style={{ position: 'absolute', left: f.left, top: f.top, width: fogW, height: fogH, opacity: 0.9 }} />
       ))}
 
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(4,2,20,${(0.55 * (1 - light) + (night ? 0.25 : 0)).toFixed(3)})` }]} />
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(4,2,20,${(0.55 * (1 - light) + (night ? 0.25 : 0) + (biome.id === 'longNight' ? 0.2 : 0)).toFixed(3)})` }]} />
 
       <View pointerEvents="box-none" style={[styles.hud, { paddingTop: insets.top + 8 }]}>
         <View pointerEvents="box-none" style={styles.topRow}>
@@ -359,6 +444,16 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
               )}
             </View>
           )}
+          {milestone && (
+            <View testID={`milestone-${milestone.kind}`} style={{ width: noticeW, height: MILESTONE_SIZE.h * mileK, alignSelf: 'center', marginTop: 8 }}>
+              <Image source={MILESTONE_ART[milestone.kind]} style={styles.fill} />
+              <View style={[scaled(MILESTONE_SIZE.text, mileK), styles.center]}>
+                <Text style={styles.noticeText} numberOfLines={1} adjustsFontSizeToFit>
+                  {milestone.text}
+                </Text>
+              </View>
+            </View>
+          )}
           {notice && (
             <View testID={`notice-${notice.kind}`} style={{ width: noticeW, height: UI_SIZE.notice.h * noticeK, alignSelf: 'center', marginTop: 8 }}>
               <Image source={UI.notice[notice.kind]} style={styles.fill} />
@@ -369,6 +464,8 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
           )}
         </View>
       </View>
+
+      <Powers bottom={insets.bottom + 12} ice={s.cards.blueFlame > 0} combo={s.cards.combo > 0} fireBoost={fireBoost} iceBoost={iceBoost} />
 
       {s.status === 'choosing' && (
         <View style={styles.overlay}>
@@ -445,6 +542,9 @@ const styles = StyleSheet.create({
   flame: { position: 'absolute', width: 36, height: 44 },
   leadFlame: { position: 'absolute', width: 48, height: 56 },
   fuzzy: { position: 'absolute', width: 48, height: 46 },
+  powers: { position: 'absolute', left: 16, flexDirection: 'row', gap: 8 },
+  power: { width: 44, height: 44, opacity: 0.95 },
+  powerBoost: { transform: [{ scale: 1.18 }] },
   fuzzyImg: { width: 48, height: 46, resizeMode: 'contain' },
   center: { alignItems: 'center', justifyContent: 'center' },
   hud: { position: 'absolute', left: 16, right: 16, top: 0, gap: 6 },

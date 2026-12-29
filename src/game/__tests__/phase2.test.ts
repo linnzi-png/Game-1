@@ -5,6 +5,7 @@ import {
   LONG_NIGHT_AT,
   LONG_NIGHT_DRAIN,
   OWL_AT,
+  PORTAL_WARN,
   OWL_CIRCLE_RADIUS,
   SHADE_DRAIN,
   SHADE_RANGE,
@@ -33,8 +34,6 @@ function enemyAt(s: RunState, kind: EnemyKind, x: number, y: number, hp?: number
 function quietRun(): RunState {
   const s = newRun(42);
   s.spawnTimer = 1e9;
-  s.owlArrived = true;
-  s.nightArrived = true;
   return s;
 }
 
@@ -78,11 +77,14 @@ it('Smother Shade stops at range and drains light from there', () => {
   expect(s.lantern.light).toBeCloseTo(100 - SHADE_DRAIN, 5);
 });
 
-it('Hollow Owl arrives once at its time', () => {
+it('Hollow Owl comes out of a portal once, at its time', () => {
   const s = newRun(3);
   s.spawnTimer = 1e9;
   s.time = OWL_AT - 0.01;
   step(s, 0.02);
+  expect(s.portals).toHaveLength(1);
+  expect(s.enemies).toHaveLength(0);
+  for (let t = 0; t < PORTAL_WARN; t += 0.02) step(s, 0.02);
   expect(s.enemies.filter((e) => e.kind === 'owl')).toHaveLength(1);
   expect(bossOnField(s)?.kind).toBe('owl');
   step(s, 0.02);
@@ -119,9 +121,8 @@ it('Hollow Owl calls in three moths', () => {
 it('The Long Night arrives at its time, drains light on the lantern, and sends wisps', () => {
   const s = newRun(5);
   s.spawnTimer = 1e9;
-  s.owlArrived = true;
   s.time = LONG_NIGHT_AT - 0.01;
-  step(s, 0.02);
+  for (let t = 0; t <= PORTAL_WARN + 0.02; t += 0.02) step(s, 0.02);
   const night = s.enemies.find((e) => e.kind === 'longNight')!;
   expect(night).toBeTruthy();
   expect(bossOnField(s)).toBe(night);
