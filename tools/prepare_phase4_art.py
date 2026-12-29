@@ -23,7 +23,6 @@ PROPS = {
     "enchanted_tree": ("tree.png", 210),
     "glowing_mushroom_cluster": ("mushrooms.png", 84),
     "shadow_bush": ("bush.png", 96),
-    "crystal_cluster": ("crystals.png", 104),
     "fallen_log": ("log.png", 150),
     "moss_boulder": ("boulder.png", 120),
     "ruined_arch": ("arch.png", 170),
@@ -71,8 +70,7 @@ def shared_box(paths, names, longest):
         c.resize((round(c.width * k), round(c.height * k)), Image.LANCZOS).save(os.path.join(OUT, name), optimize=True)
 
 
-shared_box([os.path.join(P3, f"chests/chest_{n}.png") for n in ("closed", "opening", "open")], ["chest-closed.png", "chest-opening.png", "chest-open.png"], 144)
-shared_box([os.path.join(P4, f"PNG/props/breakable_rune_pot_{n}.png") for n in ("intact", "broken")], ["pot-intact.png", "pot-broken.png"], 104)
+# Crystals, rune pots and chests now come from the refined Phase 6 art: see prepare_phase5_7_art.py.
 portal = Image.open(os.path.join(P4, "PNG/structures/enemy_portal.png")).convert("RGBA")
 portal = portal.crop(portal.getbbox())
 k = 260 / max(portal.size)

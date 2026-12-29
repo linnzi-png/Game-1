@@ -7,10 +7,25 @@
 import { BREAKABLE, breakablesNear, COLLIDERS, type PropKind, pushOutOfSolids } from './scenery';
 
 export type FlameKind = 'red' | 'blue';
-export type CardId = 'blueFlame' | 'biggerFlames' | 'deepFreeze' | 'combo' | 'emberMagnet' | 'brighterLantern' | 'revive';
+export type CardId = 'blueFlame' | 'biggerFlames' | 'deepFreeze' | 'combo' | 'emberMagnet' | 'brighterLantern' | 'revive' | 'shield' | 'frostTrap' | 'critical';
 export type Status = 'playing' | 'choosing' | 'lost' | 'won';
 export type EnemyKind = 'wisp' | 'moth' | 'blob' | 'blobling' | 'shade' | 'owl' | 'longNight';
-export type BurstKind = 'fire' | 'ice' | 'steam';
+export type BurstKind = 'fire' | 'ice' | 'steam' | 'crit' | 'dark' | 'heal' | 'shield';
+/** Sound cues the run asks for; the screen plays and clears them (see src/game/audio.ts). */
+export type SoundId =
+  | 'fireCast'
+  | 'iceCast'
+  | 'enemyHit'
+  | 'enemyDefeat'
+  | 'emberPickup'
+  | 'chestOpen'
+  | 'potBreak'
+  | 'lanternDamage'
+  | 'lanternRestore'
+  | 'bossWarning'
+  | 'fusionBlast'
+  | 'shadowCast'
+  | 'shieldBlock';
 
 export interface Enemy {
   id: number;
@@ -26,14 +41,17 @@ export interface Enemy {
   frozen: number;
   burn: number;
   hitFlash: number;
+  /** Run time it was last hit, and when its last special move (owl dive, Long Night summon) began; -1 if never. */
+  hitAt: number;
+  actAt: number;
   /** Seconds before each flame can hit this enemy again. */
   redCooldown: number;
   blueCooldown: number;
   /** Boss timers: next swoop / summon (Hollow Owl) and next spawn (The Long Night). */
   actTimer: number;
   callTimer: number;
-  /** Hollow Owl only: circling, diving at the lantern, or flying back out. */
-  mode: 'circle' | 'swoop' | 'retreat';
+  /** Hollow Owl only: circling, rearing up to warn, diving at the lantern, or flying back out. */
+  mode: 'circle' | 'telegraph' | 'swoop' | 'retreat';
   /** A tougher, bigger version that comes out of portal ambushes. */
   elite: boolean;
 }
@@ -77,9 +95,47 @@ export interface Burst {
   x: number;
   y: number;
   age: number;
+  /** Direction for the flame streak drawn with a hit, in radians. */
+  angle?: number;
 }
 
-export const BURST_SECONDS: Record<BurstKind, number> = { fire: 0.3, ice: 0.4, steam: 0.5 };
+export const BURST_SECONDS: Record<BurstKind, number> = { fire: 0.3, ice: 0.4, steam: 0.5, crit: 0.35, dark: 0.7, heal: 0.8, shield: 0.5 };
+
+/** A shadow that was just beaten, kept briefly so its defeat can play. */
+export interface Fallen {
+  id: number;
+  kind: EnemyKind;
+  x: number;
+  y: number;
+  at: number;
+  elite: boolean;
+}
+export const FALLEN_SECONDS = 0.6;
+/** Where an ember or Light Essence was just collected, for the pickup sparkle. */
+export interface Pickup {
+  id: number;
+  kind: 'ember' | 'essence';
+  x: number;
+  y: number;
+  at: number;
+}
+export const PICKUP_SECONDS = 0.45;
+/** A Frost Trap ring left on the ground. */
+export interface Trap {
+  id: number;
+  x: number;
+  y: number;
+  age: number;
+}
+
+/** Counts for achievements and lifetime statistics. */
+export interface Tally {
+  freezes: number;
+  steamBlasts: number;
+  owlsBeaten: number;
+  longNightBeaten: number;
+  chestsOpened: number;
+}
 
 export interface Chest {
   id: number;
@@ -112,7 +168,22 @@ export interface RunState {
   orbitAngle: number;
   enemies: Enemy[];
   embers: Ember[];
+  /** Light Essence pickups on the ground. */
+  essences: Ember[];
   bursts: Burst[];
+  fallen: Fallen[];
+  pickups: Pickup[];
+  traps: Trap[];
+  /** Seconds to the next Frost Trap. */
+  trapTimer: number;
+  /** Run time the Shield is next up (it is up when the run time has reached this). */
+  shieldReadyAt: number;
+  /** Run time each flame last hit something, the lantern last took a hit, and last healed (-1 if never). */
+  flameHitAt: Record<FlameKind, number>;
+  hurtAt: number;
+  healedAt: number;
+  sounds: SoundId[];
+  tally: Tally;
   xp: number;
   xpToNext: number;
   level: number;
@@ -193,8 +264,19 @@ export const CHEST_OPEN_SECONDS = 1.2;
 export const MAX_CHESTS = 3;
 export const SURGE_SECONDS = 20;
 export const SURGE_MUL = 1.5;
-export const POT_HEAL_CHANCE = 0.2;
-export const POT_HEAL = 15;
+/** A rune pot sometimes leaves a Light Essence, which restores this share of the lantern's light. */
+export const POT_ESSENCE_CHANCE = 0.2;
+export const LIGHT_ESSENCE_HEAL = 0.15;
+/** Light Essences a common chest leaves when it heals. */
+export const CHEST_ESSENCES = 2;
+/** New cards (Linnzi's starting values, 2026-12-29); each level improves them. */
+export const SHIELD_RECHARGE = 30;
+export const FROST_TRAP_EVERY = 12;
+export const TRAP_RADIUS = 70;
+export const TRAP_SECONDS = 4;
+export const CRIT_CHANCE = 0.15;
+/** The Hollow Owl rears up this long (warning ring on the lantern) before it dives. */
+export const OWL_TELEGRAPH = 0.6;
 /** Chance a chest drops from an everyday shadow, and from an elite. */
 export const CHEST_DROP_CHANCE = 0.002;
 export const ELITE_CHEST_CHANCE = 0.1;
@@ -230,6 +312,9 @@ export const CARD_INFO: Record<CardId, { title: string; short: string; text: str
   emberMagnet: { title: 'Ember Pull', short: 'Collect from further', text: 'Fuzzy Sprite pulls in embers from further away.', rarity: 'common' },
   brighterLantern: { title: 'Bigger Light', short: 'More light, small heal', text: 'More light, and the lantern heals a little.', rarity: 'legendary' },
   revive: { title: 'Revive', short: 'Relight once', text: 'Once per run, the lantern relights at half light instead of going out.', rarity: 'legendary' },
+  shield: { title: 'Shield', short: 'Blocks one hit', text: 'A shield absorbs the next hit on the lantern, then recharges. Each level recharges it sooner.', rarity: 'rare' },
+  frostTrap: { title: 'Frost Trap', short: 'Freezing ring', text: 'Every few seconds the lantern leaves a freezing ring behind it. Shadows that walk in freeze.', rarity: 'rare' },
+  critical: { title: 'Critical Burst', short: 'Chance of double hit', text: 'Flame hits sometimes do double damage. Each level makes it more likely.', rarity: 'epic' },
 };
 /** Cards that only make sense once (the rest level up to MAX_CARD_LEVEL). */
 const ONE_TIME: CardId[] = ['blueFlame', 'revive'];
@@ -254,12 +339,23 @@ export function newRun(seed = Date.now()): RunState {
     orbitAngle: 0,
     enemies: [],
     embers: [],
+    essences: [],
     bursts: [],
+    fallen: [],
+    pickups: [],
+    traps: [],
+    trapTimer: 0,
+    shieldReadyAt: 0,
+    flameHitAt: { red: -1, blue: -1 },
+    hurtAt: -1,
+    healedAt: -1,
+    sounds: [],
+    tally: { freezes: 0, steamBlasts: 0, owlsBeaten: 0, longNightBeaten: 0, chestsOpened: 0 },
     xp: 0,
     xpToNext: FIRST_LEVEL_XP,
     level: 1,
     kills: 0,
-    cards: { blueFlame: 0, biggerFlames: 0, deepFreeze: 0, combo: 0, emberMagnet: 0, brighterLantern: 0, revive: 0 },
+    cards: { blueFlame: 0, biggerFlames: 0, deepFreeze: 0, combo: 0, emberMagnet: 0, brighterLantern: 0, revive: 0, shield: 0, frostTrap: 0, critical: 0 },
     choices: [],
     spawnTimer: 1,
     chests: [],
@@ -299,6 +395,30 @@ export const freezeSeconds = (s: RunState) => 1 + 0.25 * s.cards.deepFreeze + (b
 export const radiusOf = (e: Enemy) => ENEMIES[e.kind].radius * (e.elite ? ELITE_SIZE : 1);
 export const steamDamage = (s: RunState) => 20 + 10 * s.cards.combo;
 export const steamRadius = (s: RunState) => 70 + 10 * s.cards.combo;
+export const shieldRecharge = (s: RunState) => Math.max(14, SHIELD_RECHARGE - 4 * (s.cards.shield - 1));
+export const trapEvery = (s: RunState) => Math.max(6, FROST_TRAP_EVERY - 1.5 * (s.cards.frostTrap - 1));
+export const critChance = (s: RunState) => (s.cards.critical > 0 ? CRIT_CHANCE + 0.05 * (s.cards.critical - 1) : 0);
+/** The Shield card is taken and charged. */
+export const shieldUp = (s: RunState) => s.cards.shield > 0 && s.time >= s.shieldReadyAt;
+
+/** Ask the screen to play a sound (the queue is capped so a test run without a screen stays small). */
+export function cue(s: RunState, id: SoundId) {
+  if (s.sounds.length >= 32) s.sounds.shift();
+  s.sounds.push(id);
+}
+
+/** A single blow to the lantern (not a steady drain): the Shield takes it if it is up. */
+export function hurt(s: RunState, amount: number) {
+  if (shieldUp(s)) {
+    s.shieldReadyAt = s.time + shieldRecharge(s);
+    s.bursts.push({ id: s.nextId++, kind: 'shield', x: s.lantern.x, y: s.lantern.y, age: 0 });
+    cue(s, 'shieldBlock');
+    return;
+  }
+  s.lantern.light -= amount;
+  s.hurtAt = s.time;
+  cue(s, 'lanternDamage');
+}
 
 /** The boss on the field, if any (The Long Night wins over the owl). */
 export function bossOnField(s: RunState): Enemy | null {
@@ -321,6 +441,8 @@ export function makeEnemy(s: RunState, kind: EnemyKind, x: number, y: number, el
     frozen: 0,
     burn: 0,
     hitFlash: 0,
+    hitAt: -1,
+    actAt: -1,
     redCooldown: 0,
     blueCooldown: 0,
     actTimer: OWL_SWOOP_EVERY,
@@ -379,6 +501,8 @@ export function chooseCard(s: RunState, card: CardId): void {
 function applyCard(s: RunState, card: CardId): void {
   s.cards[card] += 1;
   if (card === 'blueFlame') s.flames = ['red', 'blue'];
+  if (card === 'shield' && s.cards.shield === 1) s.shieldReadyAt = s.time;
+  if (card === 'frostTrap' && s.cards.frostTrap === 1) s.trapTimer = 1;
   if (card === 'brighterLantern') {
     s.lantern.maxLight += 20;
     s.lantern.light = Math.min(s.lantern.maxLight, s.lantern.light + 30);
@@ -426,6 +550,7 @@ export function step(s: RunState, dt: number, move: { x: number; y: number } = {
   spawn(s, dt);
   stepPortals(s, dt);
   moveEnemies(s, dt);
+  stepTraps(s, dt);
   hitWithFlames(s);
   hitProps(s);
   removeDead(s);
@@ -433,6 +558,8 @@ export function step(s: RunState, dt: number, move: { x: number; y: number } = {
   openChests(s);
   for (const b of s.bursts) b.age += dt;
   s.bursts = s.bursts.filter((b) => b.age < BURST_SECONDS[b.kind]);
+  s.fallen = s.fallen.filter((f) => s.time - f.at < FALLEN_SECONDS);
+  s.pickups = s.pickups.filter((p) => s.time - p.at < PICKUP_SECONDS);
 
   if (s.lantern.light <= 0 && s.cards.revive > 0 && !s.revived) relight(s);
   if (s.lantern.light <= 0) {
@@ -463,8 +590,15 @@ function nearPoint(s: RunState, d: number, r: number) {
 /** Fire the timeline's events whose time falls in (prev, now]. */
 function timeline(s: RunState, prev: number) {
   const hits = (at: number) => prev < at && s.time >= at;
-  for (const at of MINI_BOSS_AT) if (hits(at)) openPortal(s, [{ kind: 'owl', elite: false }]);
-  if (hits(LONG_NIGHT_AT)) openPortal(s, [{ kind: 'longNight', elite: false }]);
+  for (const at of MINI_BOSS_AT) {
+    if (!hits(at)) continue;
+    openPortal(s, [{ kind: 'owl', elite: false }]);
+    cue(s, 'bossWarning');
+  }
+  if (hits(LONG_NIGHT_AT)) {
+    openPortal(s, [{ kind: 'longNight', elite: false }]);
+    cue(s, 'bossWarning');
+  }
   for (const at of AMBUSH_AT) {
     if (!hits(at)) continue;
     const pack: Portal['spawns'] = [];
@@ -524,18 +658,32 @@ function openChests(s: RunState) {
   for (const c of s.chests) {
     if (c.openedAt < 0 && Math.hypot(c.x - s.lantern.x, c.y - s.lantern.y) <= CHEST_OPEN_RADIUS) {
       c.openedAt = s.time;
-      s.lastReward = { text: openChest(s, c.rarity), rarity: c.rarity, at: s.time };
+      s.tally.chestsOpened += 1;
+      cue(s, 'chestOpen');
+      s.lastReward = { text: openChest(s, c.rarity, c), rarity: c.rarity, at: s.time };
     }
   }
   s.chests = s.chests.filter((c) => c.openedAt < 0 || s.time - c.openedAt < CHEST_OPEN_SECONDS);
 }
 
-const heal = (s: RunState, amount: number) => {
+function heal(s: RunState, amount: number) {
   s.lantern.light = Math.min(s.lantern.maxLight, s.lantern.light + amount);
-};
+  s.healedAt = s.time;
+  s.bursts.push({ id: s.nextId++, kind: 'heal', x: s.lantern.x, y: s.lantern.y, age: 0 });
+  cue(s, 'lanternRestore');
+}
+
+/** Leave Light Essences in a little ring around (x, y). */
+function dropEssences(s: RunState, x: number, y: number, n: number) {
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + 0.6;
+    const r = n > 1 ? 26 : 0;
+    s.essences.push({ id: s.nextId++, x: x + Math.cos(a) * r, y: y + Math.sin(a) * r });
+  }
+}
 
 /** Give a chest's reward and say what it was. */
-export function openChest(s: RunState, rarity: Rarity): string {
+export function openChest(s: RunState, rarity: Rarity, at: { x: number; y: number } = s.lantern): string {
   const freeCard = () => {
     const open = openCards(s);
     if (open.length === 0) return null;
@@ -549,8 +697,8 @@ export function openChest(s: RunState, rarity: Rarity): string {
       s.embersCollected += 6;
       return '+6 embers';
     }
-    heal(s, s.lantern.maxLight * 0.25);
-    return 'The lantern brightens';
+    dropEssences(s, at.x, at.y, CHEST_ESSENCES);
+    return `${CHEST_ESSENCES} Light Essences`;
   }
   if (rarity === 'rare') {
     s.surgeUntil = s.time + SURGE_SECONDS;
@@ -623,6 +771,9 @@ function moveEnemies(s: RunState, dt: number) {
       e.callTimer -= dt;
       if (e.callTimer <= 0) {
         e.callTimer += LONG_NIGHT_SPAWN_EVERY;
+        e.actAt = s.time;
+        s.bursts.push({ id: s.nextId++, kind: 'dark', x: e.x, y: e.y, age: 0 });
+        cue(s, 'shadowCast');
         for (const side of [-1, 1]) born.push(makeEnemy(s, 'wisp', e.x + side * 40, e.y));
       }
       if (onLantern) s.lantern.light -= LONG_NIGHT_DRAIN * dt;
@@ -630,7 +781,7 @@ function moveEnemies(s: RunState, dt: number) {
       continue;
     }
     if (onLantern) {
-      s.lantern.light -= stats.contact;
+      hurt(s, stats.contact);
       e.hp = -Infinity; // it bursts on the lantern and drops nothing
       continue;
     }
@@ -683,9 +834,13 @@ function moveOwl(s: RunState, e: Enemy, born: Enemy[], ux: number, uy: number, d
       born.push(makeEnemy(s, 'moth', e.x + Math.cos(a) * 50, e.y + Math.sin(a) * 50));
     }
   }
+  if (e.mode === 'telegraph') {
+    if (s.time - e.actAt >= OWL_TELEGRAPH) e.mode = 'swoop';
+    return;
+  }
   if (e.mode === 'swoop') {
     if (onLantern) {
-      s.lantern.light -= ENEMIES.owl.contact;
+      hurt(s, ENEMIES.owl.contact);
       e.mode = 'retreat';
       return;
     }
@@ -709,8 +864,18 @@ function moveOwl(s: RunState, e: Enemy, born: Enemy[], ux: number, uy: number, d
   e.actTimer -= dt;
   if (e.actTimer <= 0 && Math.abs(d - OWL_CIRCLE_RADIUS) < 40) {
     e.actTimer = OWL_SWOOP_EVERY;
-    e.mode = 'swoop';
+    e.mode = 'telegraph';
+    e.actAt = s.time;
+    cue(s, 'shadowCast');
   }
+}
+
+/** Critical Burst: sometimes a flame hit counts double. */
+function critical(s: RunState, e: Enemy): number {
+  if (s.cards.critical === 0 || random(s) >= critChance(s)) return 1;
+  s.bursts.push({ id: s.nextId++, kind: 'crit', x: e.x, y: e.y, age: 0 });
+  cue(s, 'enemyHit');
+  return 2;
 }
 
 function hitWithFlames(s: RunState) {
@@ -718,30 +883,62 @@ function hitWithFlames(s: RunState) {
     const lead = f.kind === s.lead;
     for (const e of s.enemies) {
       if (e.hp <= 0 || Math.hypot(e.x - f.x, e.y - f.y) > touchDistance(e, FLAME_HIT_RADIUS)) continue;
+      // The streak points from the lantern out through the shadow.
+      const angle = Math.atan2(e.y - s.lantern.y, e.x - s.lantern.x);
       if (f.kind === 'red' && e.redCooldown === 0) {
         if (e.frozen > 0 && s.cards.combo > 0) {
           e.frozen = 0;
           steamBlast(s, e.x, e.y);
         }
-        e.hp -= redDamage(s);
+        e.hp -= redDamage(s) * critical(s, e);
         e.burn = burnSeconds(s);
         e.frozen = 0; // fire melts the ice
         e.redCooldown = lead ? 0.35 : 0.6;
         e.hitFlash = 0.15;
-        s.bursts.push({ id: s.nextId++, kind: 'fire', x: e.x, y: e.y, age: 0 });
+        e.hitAt = s.time;
+        s.flameHitAt.red = s.time;
+        s.bursts.push({ id: s.nextId++, kind: 'fire', x: e.x, y: e.y, age: 0, angle });
+        cue(s, 'fireCast');
       } else if (f.kind === 'blue' && e.blueCooldown === 0) {
         const alreadySlowed = e.slow > 0;
-        e.hp -= blueDamage(s);
+        e.hp -= blueDamage(s) * critical(s, e);
         e.slow = slowSeconds(s);
         if (alreadySlowed && !ENEMIES[e.kind].boss) {
-          e.frozen = freezeSeconds(s);
-          s.bursts.push({ id: s.nextId++, kind: 'ice', x: e.x, y: e.y, age: 0 });
+          freeze(s, e);
+          s.bursts.push({ id: s.nextId++, kind: 'ice', x: e.x, y: e.y, age: 0, angle });
         }
         e.blueCooldown = lead ? 0.35 : 0.6;
         e.hitFlash = 0.15;
+        e.hitAt = s.time;
+        s.flameHitAt.blue = s.time;
+        cue(s, 'iceCast');
       }
     }
   }
+}
+
+function freeze(s: RunState, e: Enemy) {
+  e.frozen = freezeSeconds(s);
+  s.tally.freezes += 1;
+}
+
+/** Frost Trap: every few seconds a freezing ring is left where the lantern is; it freezes shadows that come in. */
+function stepTraps(s: RunState, dt: number) {
+  if (s.cards.frostTrap > 0) {
+    s.trapTimer -= dt;
+    if (s.trapTimer <= 0) {
+      s.trapTimer += trapEvery(s);
+      s.traps.push({ id: s.nextId++, x: s.lantern.x, y: s.lantern.y, age: 0 });
+      cue(s, 'iceCast');
+    }
+  }
+  for (const t of s.traps) {
+    t.age += dt;
+    for (const e of s.enemies) {
+      if (e.hp > 0 && e.frozen <= 0 && !ENEMIES[e.kind].boss && Math.hypot(e.x - t.x, e.y - t.y) <= TRAP_RADIUS + radiusOf(e)) freeze(s, e);
+    }
+  }
+  s.traps = s.traps.filter((t) => t.age < TRAP_SECONDS);
 }
 
 /** Where a breakable prop can be hit: the middle of its body. */
@@ -767,11 +964,12 @@ function hitProps(s: RunState) {
       }
       s.broken[p.key] = true;
       delete s.propHp[p.key];
+      cue(s, 'potBreak');
       for (let i = 0; i < info.embers; i++) {
         const a = (i / info.embers) * Math.PI * 2;
         s.embers.push({ id: s.nextId++, x: c.x + Math.cos(a) * 18, y: c.y + Math.sin(a) * 18 });
       }
-      if (p.kind === 'pot' && random(s) < POT_HEAL_CHANCE) heal(s, POT_HEAL);
+      if (p.kind === 'pot' && random(s) < POT_ESSENCE_CHANCE) dropEssences(s, c.x, c.y + 20, 1);
     }
   }
 }
@@ -783,9 +981,12 @@ function steamBlast(s: RunState, x: number, y: number) {
     if (e.hp > 0 && Math.hypot(e.x - x, e.y - y) <= reach + radiusOf(e)) {
       e.hp -= steamDamage(s);
       e.hitFlash = 0.15;
+      e.hitAt = s.time;
     }
   }
+  s.tally.steamBlasts += 1;
   s.bursts.push({ id: s.nextId++, kind: 'steam', x, y, age: 0 });
+  cue(s, 'fusionBlast');
 }
 
 /** The Revive card: the lantern flares back to half light and blows nearby shadows away. */
@@ -803,9 +1004,19 @@ function relight(s: RunState) {
 function removeDead(s: RunState) {
   const alive: Enemy[] = [];
   for (const e of s.enemies) {
-    if (e.hp > 0) alive.push(e);
-    else if (e.hp !== -Infinity) {
+    if (e.hp > 0) {
+      alive.push(e);
+      continue;
+    }
+    if (s.fallen.length < 40) s.fallen.push({ id: e.id, kind: e.kind, x: e.x, y: e.y, at: s.time, elite: e.elite });
+    if (e.hp !== -Infinity) {
       s.kills += 1;
+      cue(s, 'enemyDefeat');
+      if (e.kind === 'owl') s.tally.owlsBeaten += 1;
+      if (e.kind === 'longNight') {
+        s.tally.longNightBeaten += 1;
+        s.bursts.push({ id: s.nextId++, kind: 'dark', x: e.x, y: e.y, age: 0 });
+      }
       const drops = ENEMIES[e.kind].embers * (e.elite ? ELITE_EMBERS : 1);
       if (e.kind === 'owl') dropChest(s, e.x, e.y, 'miniBoss');
       else if (e.kind === 'longNight') dropChest(s, e.x, e.y, 'boss');
@@ -825,15 +1036,28 @@ function removeDead(s: RunState) {
 }
 
 function pullEmbers(s: RunState, dt: number) {
+  s.embers = pull(s, s.embers, dt, (m) => {
+    s.xp += 1;
+    s.embersCollected += 1;
+    if (s.pickups.length < 30) s.pickups.push({ id: m.id, kind: 'ember', x: m.x, y: m.y, at: s.time });
+    cue(s, 'emberPickup');
+  });
+  s.essences = pull(s, s.essences, dt, (m) => {
+    s.pickups.push({ id: m.id, kind: 'essence', x: m.x, y: m.y, at: s.time });
+    heal(s, s.lantern.maxLight * LIGHT_ESSENCE_HEAL);
+  });
+}
+
+/** Drift pickups in reach toward the lantern; collect the ones that touch it. Returns those left. */
+function pull(s: RunState, items: Ember[], dt: number, collect: (m: Ember) => void): Ember[] {
   const reach = magnetRadius(s);
   const kept: Ember[] = [];
-  for (const m of s.embers) {
+  for (const m of items) {
     const dx = s.lantern.x - m.x;
     const dy = s.lantern.y - m.y;
     const d = Math.hypot(dx, dy);
     if (d <= EMBER_COLLECT_RADIUS) {
-      s.xp += 1;
-      s.embersCollected += 1;
+      collect(m);
       continue;
     }
     if (d <= reach) {
@@ -843,5 +1067,5 @@ function pullEmbers(s: RunState, dt: number) {
     }
     kept.push(m);
   }
-  s.embers = kept;
+  return kept;
 }

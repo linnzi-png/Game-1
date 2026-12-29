@@ -1,5 +1,5 @@
 import type { ImageSourcePropType } from 'react-native';
-import type { BurstKind, CardId, EnemyKind } from './sim';
+import type { BurstKind, CardId, Rarity } from './sim';
 
 /** All art is Linnzi's: the character board, the Blue and Red Flame redesigns, and the Last Lantern art packs. */
 export const ART = {
@@ -7,7 +7,9 @@ export const ART = {
   lanternHealthy: require('../../assets/lantern/lantern-healthy.png'),
   lanternDamaged: require('../../assets/lantern/lantern-damaged.png'),
   lanternCritical: require('../../assets/lantern/lantern-critical.png'),
-  ember: require('../../assets/lantern/ember.png'),
+  // Refined ember (Phase 6 refined items): the sharper item style Linnzi chose.
+  ember: require('../../assets/world/ember.png'),
+  lightEssence: require('../../assets/world/light-essence.png'),
   blueFlame: require('../../assets/lantern/blue-flame.png'),
   // Fuzzy Sprite still comes from the character board until its remake arrives.
   fuzzy: require('../../assets/characters/fuzzy-neutral.png'),
@@ -16,34 +18,29 @@ export const ART = {
   fuzzySad: require('../../assets/characters/fuzzy-sad.png'),
 } satisfies Record<string, ImageSourcePropType>;
 
-/** Red Flame's five-frame flicker loop. */
-export const RED_FLAME_FRAMES: ImageSourcePropType[] = [
-  require('../../assets/lantern/red-flame-1.png'),
-  require('../../assets/lantern/red-flame-2.png'),
-  require('../../assets/lantern/red-flame-3.png'),
-  require('../../assets/lantern/red-flame-4.png'),
-  require('../../assets/lantern/red-flame-5.png'),
-];
-
-const moth = { idle: require('../../assets/lantern/moth-idle.png'), hit: require('../../assets/lantern/moth-hit.png') };
-const blob = { idle: require('../../assets/lantern/blob-idle.png'), hit: require('../../assets/lantern/blob-hit.png') };
-
-/** Idle and hit art for each enemy. Bloblings are small Gloom Blobs. */
-export const ENEMY_ART: Record<EnemyKind, { idle: ImageSourcePropType; hit: ImageSourcePropType }> = {
-  wisp: { idle: require('../../assets/lantern/wisp-idle.png'), hit: require('../../assets/lantern/wisp-hit.png') },
-  moth,
-  blob,
-  blobling: blob,
-  shade: { idle: require('../../assets/lantern/shade-idle.png'), hit: require('../../assets/lantern/shade-hit.png') },
-  owl: { idle: require('../../assets/lantern/owl-idle.png'), hit: require('../../assets/lantern/owl-hit.png') },
-  longNight: { idle: require('../../assets/lantern/long-night-idle.png'), hit: require('../../assets/lantern/long-night-hit.png') },
-};
+// Characters and enemies animate from the Phase 5 sprite sheets in anim.ts.
 
 export const BURST_ART: Record<BurstKind, ImageSourcePropType> = {
   fire: require('../../assets/lantern/fire-hit.png'),
   ice: require('../../assets/lantern/ice-freeze.png'),
   steam: require('../../assets/lantern/steam-blast.png'),
+  crit: require('../../assets/fx/critical-burst.png'),
+  dark: require('../../assets/fx/darkness-explosion.png'),
+  heal: require('../../assets/fx/healing-pulse.png'),
+  shield: require('../../assets/fx/protective-shield.png'),
 };
+
+/** Linnzi's Phase 5 combat effects, sized by tools/prepare_phase5_7_art.py. */
+export const FX = {
+  fireStreak: require('../../assets/fx/fire-projectile.png'),
+  iceStreak: require('../../assets/fx/ice-projectile.png'),
+  shadowOrb: require('../../assets/fx/shadow-orb.png'),
+  burn: require('../../assets/fx/burn-status.png'),
+  frozen: require('../../assets/fx/frozen-status.png'),
+  warning: require('../../assets/fx/attack-warning-ring.png'),
+  shield: require('../../assets/fx/protective-shield.png'),
+  frostTrap: require('../../assets/fx/frost-trap.png'),
+} as const;
 
 /** The ice overlay drawn on a frozen enemy. */
 export const ICE_ART: ImageSourcePropType = BURST_ART.ice;
@@ -56,6 +53,9 @@ export const CARD_ART: Record<CardId, ImageSourcePropType> = {
   emberMagnet: require('../../assets/lantern/card-ember-pull.png'),
   brighterLantern: require('../../assets/lantern/card-bigger-light.png'),
   revive: require('../../assets/lantern/card-revive.png'),
+  shield: require('../../assets/lantern/card-shield.png'),
+  frostTrap: require('../../assets/lantern/card-frost-trap.png'),
+  critical: require('../../assets/lantern/card-critical.png'),
 };
 
 /** Linnzi's Phase 3 interface art (2x PNGs; logical sizes from her manifest). */
@@ -135,11 +135,6 @@ export const WORLD_ART = {
     pot: require('../../assets/world/pot-intact.png'),
   },
   potBroken: require('../../assets/world/pot-broken.png'),
-  chest: {
-    closed: require('../../assets/world/chest-closed.png'),
-    opening: require('../../assets/world/chest-opening.png'),
-    open: require('../../assets/world/chest-open.png'),
-  },
   portal: require('../../assets/world/portal.png'),
   ground: {
     woodland: require('../../assets/lantern/forest-ground.jpg'),
@@ -154,4 +149,31 @@ export const WORLD_ART = {
   lightPool: require('../../assets/world/light-pool.png'),
   fog: require('../../assets/world/fog.png'),
   spores: require('../../assets/world/spores.png'),
+} as const;
+
+/** Phase 6 rarity chests: the refined chest on a rarity ring, in three states. Ground line at 0.814 of the height. */
+const chest = (closed: ImageSourcePropType, opening: ImageSourcePropType, open: ImageSourcePropType) => ({ closed, opening, open });
+export const CHEST_ART: Record<Rarity, { closed: ImageSourcePropType; opening: ImageSourcePropType; open: ImageSourcePropType }> = {
+  common: chest(require('../../assets/world/chest-common-closed.png'), require('../../assets/world/chest-common-opening.png'), require('../../assets/world/chest-common-open.png')),
+  rare: chest(require('../../assets/world/chest-rare-closed.png'), require('../../assets/world/chest-rare-opening.png'), require('../../assets/world/chest-rare-open.png')),
+  epic: chest(require('../../assets/world/chest-epic-closed.png'), require('../../assets/world/chest-epic-opening.png'), require('../../assets/world/chest-epic-open.png')),
+  legendary: chest(require('../../assets/world/chest-legendary-closed.png'), require('../../assets/world/chest-legendary-opening.png'), require('../../assets/world/chest-legendary-open.png')),
+};
+/** Chest art is 240 x 236 px; the chest stands on this share of its height. */
+export const CHEST_GROUND = 0.814;
+export const CHEST_ASPECT = 236 / 240;
+
+/** Phase 7 branding. */
+export const BRAND = {
+  logo: require('../../assets/brand/logo.png'),
+  title: require('../../assets/brand/title-art.jpg'),
+  loading: require('../../assets/brand/loading-art.jpg'),
+  achievements: {
+    firstLight: require('../../assets/brand/achievement-first-light.png'),
+    emberMaster: require('../../assets/brand/achievement-ember-master.png'),
+    frostMaster: require('../../assets/brand/achievement-frost-master.png'),
+    fusionMaster: require('../../assets/brand/achievement-fusion-master.png'),
+    owlVictory: require('../../assets/brand/achievement-hollow-owl-victory.png'),
+    longNightVictory: require('../../assets/brand/achievement-long-night-victory.png'),
+  },
 } as const;
