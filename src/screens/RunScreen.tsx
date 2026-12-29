@@ -1,11 +1,23 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { Image, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
+import { memo, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { Image, type ImageSourcePropType, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
+  BURST_SECONDS,
   CARD_INFO,
-  type CardId,
+  AMBUSH_AT,
+  biomeAt,
+  BIOMES,
+  CHEST_OPEN_SECONDS,
+  ENEMIES,
+  LONG_NIGHT_AT,
+  MINI_BOSS_AT,
+  PORTAL_LINGER,
+  PORTAL_WARN,
+  type Rarity,
   type RunState,
   RUN_LENGTH,
+  bossOnField,
+  radiusOf,
   chooseCard,
   flamePositions,
   lightFraction,
@@ -13,17 +25,132 @@ import {
   step,
   swapLead,
 } from '../game/sim';
-import { ART } from '../game/sprites';
+import { ART, BURST_ART, CARD_ART, ENEMY_ART, ICE_ART, MILESTONE_ART, MILESTONE_SIZE, POWER_ART, RED_FLAME_FRAMES, UI, UI_SIZE, WORLD_ART } from '../game/sprites';
+import { type CellRange, cellsInView, DECAL_SIZE, PROP_SIZE, sceneryInCells } from '../game/scenery';
 
 const TICK = 1 / 60;
 const TILE = 256;
-const CARD_ART: Record<CardId, number> = {
-  blueFlame: ART.blueFlame,
-  biggerFlames: ART.redFierce,
-  deepFreeze: ART.blueFlame,
-  emberMagnet: ART.ember,
-  brighterLantern: ART.lanternHealthy,
-};
+const SPORE_W = 512;
+const SPORE_H = 256;
+/** Two slow fog banks: speed in points per second, start offset (0-1), height on screen (0-1). */
+const FOG_BANKS = [
+  { speed: 9, phase: 0.1, top: 0.32 },
+  { speed: 6, phase: 0.6, top: 0.74 },
+];
+/** Art box size for an enemy: a square a little wider than its body. */
+const enemyBox = (radius: number) => Math.round(radius * 2.2);
+/** Burst art size, by kind. Steam covers the blast's reach. */
+const BURST_BOX = { fire: 40, ice: 52, steam: 150 } as const;
+const RED_FPS = 8;
+const NOTICE_SECONDS = 3;
+const MILESTONE_SECONDS = 3.5;
+const BIOME_FADE = 4;
+/** Chest glow colours, matching the upgrade card frames. */
+const RARITY_COLOR: Record<Rarity, string> = { common: '#d8d4e8', rare: '#5ab4e0', epic: '#c064d8', legendary: '#f0c050' };
+const RARITY_NAME: Record<Rarity, string> = { common: 'Common', rare: 'Rare', epic: 'Epic', legendary: 'Legendary' };
+const CHEST_W = 72;
+const PORTAL_W = 130;
+
+/** The milestone banner to show at time t, if any: new biomes, ambushes and bosses. */
+export function milestoneAt(t: number): { kind: 'incoming' | 'complete'; text: string } | null {
+  const within = (at: number) => t >= at && t < at + MILESTONE_SECONDS;
+  for (const at of MINI_BOSS_AT) if (within(at)) return { kind: 'incoming', text: 'The Hollow Owl is coming!' };
+  if (within(LONG_NIGHT_AT)) return { kind: 'incoming', text: 'The Long Night falls!' };
+  for (const at of AMBUSH_AT) if (within(at)) return { kind: 'incoming', text: 'Ambush! A portal opens' };
+  for (const b of BIOMES) if (b.from > 0 && within(b.from)) return { kind: 'complete', text: `${b.name}: ${b.blurb}` };
+  return null;
+}
+const ENEMY_BAR_W = 56;
+
+type Rect = readonly [number, number, number, number];
+
+/** Ground decals (stepping stones, darkness pools) in world space. Redraws only when the visible cells change. */
+const Decals = memo(function Decals(range: CellRange) {
+  return sceneryInCells(range).decals.map((d) => {
+    const z = DECAL_SIZE[d.kind];
+    return <Image key={d.key} testID={`decal-${d.kind}`} source={WORLD_ART.decals[d.kind]} style={{ position: 'absolute', width: z.w, height: z.h, left: d.x - z.w / 2, top: d.y - z.h / 2 }} />;
+  });
+});
+
+/**
+ * Standing props in world space, back to front, each standing on its point.
+ * Broken crystals are gone and broken pots show their broken art; brokenCount
+ * changes when something breaks, which is what makes this redraw.
+ */
+const Props = memo(function Props({ broken, brokenCount: _count, ...range }: CellRange & { broken: Record<string, true>; brokenCount: number }) {
+  return sceneryInCells(range).props.map((p) => {
+    const gone = broken[p.key];
+    if (gone && p.kind === 'crystals') return null;
+    const z = PROP_SIZE[p.kind];
+    const art = gone && p.kind === 'pot' ? WORLD_ART.potBroken : WORLD_ART.props[p.kind];
+    return <Image key={p.key} testID={`prop-${p.kind}${gone ? '-broken' : ''}`} source={art} style={{ position: 'absolute', width: z.w, height: z.h, left: p.x - z.w / 2, top: p.y - z.h }} />;
+  });
+});
+
+/** A grid of firefly tiles; the parent layer slides it. */
+const Spores = memo(function Spores({ cols, rows }: { cols: number; rows: number }) {
+  const tiles = [];
+  for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) tiles.push(<Image key={`${c},${r}`} source={WORLD_ART.spores} style={{ position: 'absolute', left: c * SPORE_W, top: r * SPORE_H, width: SPORE_W, height: SPORE_H, opacity: 0.8 }} />);
+  return tiles;
+});
+
+/** Fire, ice and combo powers: lit once owned, bigger while boosted. Look only; they are not buttons. */
+const Powers = memo(function Powers(p: { bottom: number; ice: boolean; combo: boolean; fireBoost: boolean; iceBoost: boolean }) {
+  const list = [
+    { key: 'fire', label: 'Fire', art: POWER_ART.fire, on: true, boost: p.fireBoost },
+    { key: 'ice', label: 'Ice', art: POWER_ART.ice, on: p.ice, boost: p.iceBoost },
+    { key: 'combo', label: 'Combo', art: POWER_ART.combo, on: p.combo, boost: false },
+  ];
+  return (
+    <View pointerEvents="none" style={[styles.powers, { bottom: p.bottom }]}>
+      {list.map((x) => (
+        <View
+          key={x.key}
+          testID={`power-${x.key}`}
+          accessible
+          accessibilityLabel={`${x.label} power${x.on ? (x.boost ? ', boosted' : '') : ', not yet'}`}
+          style={[styles.power, x.boost && styles.powerBoost]}
+        >
+          <Image source={x.art} style={styles.fill} />
+          {!x.on && <Image source={POWER_ART.dim} style={[styles.fill, { opacity: 0.75 }]} />}
+        </View>
+      ))}
+    </View>
+  );
+});
+
+/** A frame image with a fill strip clipped to `fraction`, all scaled to `width`. */
+function Meter(props: { frame: ImageSourcePropType; fill: ImageSourcePropType; size: { w: number; h: number; fill: Rect }; width: number; fraction: number; children?: React.ReactNode; testID?: string }) {
+  const k = props.width / props.size.w;
+  const [fx, fy, fw, fh] = props.size.fill.map((n) => n * k);
+  const f = Math.max(0, Math.min(1, props.fraction));
+  return (
+    <View testID={props.testID} style={{ width: props.width, height: props.size.h * k }}>
+      <Image source={props.frame} style={styles.fill} />
+      <View style={{ position: 'absolute', left: fx, top: fy, width: fw * f, height: fh, overflow: 'hidden' }}>
+        <Image source={props.fill} style={{ width: fw, height: fh }} />
+      </View>
+      {props.children && <View style={{ position: 'absolute', left: fx, top: 0, width: fw, height: props.size.h * k, justifyContent: 'center' }}>{props.children}</View>}
+    </View>
+  );
+}
+
+/** One of Linnzi's wide buttons with a text label. */
+function ArtButton({ label, onPress, width = 200 }: { label: string; onPress: () => void; width?: number }) {
+  const h = (width * UI_SIZE.button.h) / UI_SIZE.button.w;
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={{ width, height: h, alignSelf: 'center' }}>
+      {({ pressed }) => (
+        <>
+          <Image source={pressed ? UI.buttonPressed : UI.button} style={styles.fill} />
+          <View style={[styles.fill, styles.center]}>
+            <Text style={styles.buttonText}>{label}</Text>
+          </View>
+        </>
+      )}
+    </Pressable>
+  );
+}
 
 function clock(seconds: number) {
   const s = Math.max(0, Math.ceil(seconds));
@@ -37,6 +164,7 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const [size, setSize] = useState({ w: 390, h: 844 });
   const blueSince = useRef<number | null>(null);
+  const paused = useRef(false);
 
   // Game loop: fixed 1/60 s steps, drawn once per animation frame.
   useEffect(() => {
@@ -44,7 +172,8 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
     let last: number | null = null;
     let carry = 0;
     const frame = (now: number) => {
-      if (last !== null) {
+      if (paused.current) carry = 0;
+      else if (last !== null) {
         carry = Math.min(carry + (now - last) / 1000, 0.25);
         while (carry >= TICK) {
           step(run.current, TICK, move.current);
@@ -87,24 +216,75 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
   const oy = -(((s.lantern.y - cy) % TILE) + TILE) % TILE;
   const tiles = [];
   for (let x = ox; x < size.w; x += TILE) for (let y = oy; y < size.h; y += TILE) tiles.push({ x, y });
+  const biome = biomeAt(s.time);
+  const groundFrom = biomeAt(biome.from - 0.001).id;
+  const groundFade = biome.from === 0 ? 1 : Math.min(1, (s.time - biome.from) / BIOME_FADE);
+  const brokenCount = Object.keys(s.broken).length;
+  const cells = cellsInView(s.lantern.x - cx, s.lantern.y - cy, s.lantern.x - cx + size.w, s.lantern.y - cy + size.h);
+  // Scenery sits in world space inside one moving layer, so a frame only moves the layer.
+  const worldShift = { transform: [{ translateX: cx - s.lantern.x }, { translateY: cy - s.lantern.y }] };
+
+  // Fog banks drift across the screen; spores tile the screen and drift up.
+  const fogW = size.w * 1.3;
+  const fogH = fogW / 2;
+  const fogs = FOG_BANKS.map((f, n) => {
+    const span = size.w + fogW;
+    const x = ((((s.time * f.speed + f.phase * span - s.lantern.x * 0.15) % span) + span) % span) - fogW;
+    return { key: n, left: x, top: size.h * f.top - fogH / 2 };
+  });
+  const sx = -((((s.lantern.x * 0.3 + s.time * 4) % SPORE_W) + SPORE_W) % SPORE_W);
+  const sy = -((((s.lantern.y * 0.3 + s.time * 10) % SPORE_H) + SPORE_H) % SPORE_H);
+  const sporeCols = Math.ceil(size.w / SPORE_W) + 1;
+  const sporeRows = Math.ceil(size.h / SPORE_H) + 1;
+  const poolW = (280 + 420 * light) * (biome.id === 'longNight' ? 0.75 : 1);
 
   const lanternArt = light > 0.6 ? ART.lanternHealthy : light > 0.25 ? ART.lanternDamaged : ART.lanternCritical;
   const fuzzyArt =
     s.status === 'lost' ? ART.fuzzySad : s.status === 'won' || s.status === 'choosing' ? ART.fuzzyHappy : light < 0.35 ? ART.fuzzyWorried : ART.fuzzy;
   const canSwap = s.flames.length > 1 && s.swapCooldown === 0;
+  const boss = bossOnField(s);
+  const night = s.enemies.some((e) => e.kind === 'longNight' && e.hp > 0);
+  const redFrame = RED_FLAME_FRAMES[Math.floor(s.time * RED_FPS) % RED_FLAME_FRAMES.length];
 
-  let hint: string | null = null;
+  let notice: { kind: 'warning' | 'reward' | 'tutorial'; text: string } | null = null;
   if (s.status === 'playing') {
-    if (s.time < 6) hint = 'Drag anywhere to move the lantern';
-    else if (blueSince.current !== null && s.time - blueSince.current < 6) hint = 'Tap Fuzzy Sprite to swap which flame leads';
+    if (s.lastReward && s.time - s.lastReward.at < NOTICE_SECONDS) notice = { kind: 'reward', text: `${RARITY_NAME[s.lastReward.rarity]} chest: ${s.lastReward.text}` };
+    else if (s.revivedAt >= 0 && s.time - s.revivedAt < NOTICE_SECONDS) notice = { kind: 'reward', text: 'Revive! The lantern relit.' };
+    else if (s.time < 6) notice = { kind: 'tutorial', text: 'Drag anywhere to move the lantern' };
+    else if (blueSince.current !== null && s.time - blueSince.current < 6) notice = { kind: 'tutorial', text: 'Tap Fuzzy Sprite to swap which flame leads' };
   }
 
   function restart() {
     run.current = newRun();
     blueSince.current = null;
+    paused.current = false;
     move.current = { x: 0, y: 0 };
     redraw();
   }
+
+  function setPaused(p: boolean) {
+    paused.current = p;
+    redraw();
+  }
+
+  // Sizes for the HUD and panels, from the screen width.
+  const hudW = size.w - 32;
+  const pauseSize = 44;
+  const emberW = Math.min(110, hudW * 0.3);
+  const healthW = hudW - emberW - pauseSize - 16;
+  const healthFill = light > 0.6 ? UI.healthFill.gold : light > 0.25 ? UI.healthFill.red : UI.healthFill.pink;
+  const cardW = Math.min(130, (hudW - 16) / 3);
+  const cardK = cardW / UI_SIZE.card.w;
+  const noticeW = Math.min(hudW, 360);
+  const noticeK = noticeW / UI_SIZE.notice.w;
+  const mileK = noticeW / MILESTONE_SIZE.w;
+  const milestone = s.status === 'playing' ? milestoneAt(s.time) : null;
+  const boosted = s.time < s.surgeUntil;
+  const fireBoost = boosted || biome.id === 'ember';
+  const iceBoost = s.cards.blueFlame > 0 && (boosted || biome.id === 'frost');
+  const panelW = Math.min(hudW, 380);
+  const panelK = panelW / UI_SIZE.results.w;
+  const scaled = (r: readonly number[], k: number) => ({ position: 'absolute' as const, left: r[0] * k, top: r[1] * k, width: r[2] * k, height: r[3] * k });
 
   return (
     <View
@@ -113,39 +293,86 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
       {...pan.panHandlers}
     >
       {tiles.map((t) => (
-        <Image key={`${t.x},${t.y}`} source={ART.ground} style={[styles.tile, { left: t.x, top: t.y }]} />
+        <Image key={`${t.x},${t.y}`} source={WORLD_ART.ground[groundFrom]} style={[styles.tile, { left: t.x, top: t.y }]} />
       ))}
+      {groundFade < 1 &&
+        tiles.map((t) => (
+          <Image key={`n${t.x},${t.y}`} source={WORLD_ART.ground[biome.id]} style={[styles.tile, { left: t.x, top: t.y, opacity: groundFade }]} />
+        ))}
 
-      <View
-        pointerEvents="none"
-        style={[
-          styles.glow,
-          { width: 160 + 260 * light, height: 160 + 260 * light, borderRadius: 200, left: cx - (80 + 130 * light), top: cy - (80 + 130 * light) },
-        ]}
+      <View pointerEvents="none" style={[styles.layer, worldShift]}>
+        <Decals i0={cells.i0} i1={cells.i1} j0={cells.j0} j1={cells.j1} />
+      </View>
+
+      <Image
+        testID="light-pool"
+        source={WORLD_ART.lightPool}
+        style={{ position: 'absolute', width: poolW, height: poolW * 0.75, left: cx - poolW / 2, top: cy + 30 - poolW * 0.375, opacity: 0.6 + 0.4 * light }}
       />
+
+      <View pointerEvents="none" style={[styles.layer, worldShift]}>
+        <Props i0={cells.i0} i1={cells.i1} j0={cells.j0} j1={cells.j1} broken={s.broken} brokenCount={brokenCount} />
+        {s.portals.map((p) => {
+          const grow = Math.min(1, p.age / PORTAL_WARN);
+          const fade = Math.min(1, (PORTAL_WARN + PORTAL_LINGER - p.age) / 1);
+          const w = PORTAL_W * (0.4 + 0.6 * grow);
+          return <Image key={p.id} testID="portal" source={WORLD_ART.portal} style={{ position: 'absolute', width: w, height: w, left: p.x - w / 2, top: p.y - w / 2, opacity: fade }} />;
+        })}
+        {s.chests.map((c) => {
+          const art = c.openedAt < 0 ? WORLD_ART.chest.closed : s.time - c.openedAt < CHEST_OPEN_SECONDS / 3 ? WORLD_ART.chest.opening : WORLD_ART.chest.open;
+          const glow = CHEST_W * 2.2;
+          return (
+            <View key={c.id} testID={`chest-${c.rarity}`} accessibilityLabel={`${RARITY_NAME[c.rarity]} chest`}>
+              <Image source={WORLD_ART.lightPool} tintColor={RARITY_COLOR[c.rarity]} style={{ position: 'absolute', width: glow, height: glow * 0.75, left: c.x - glow / 2, top: c.y - glow * 0.375, opacity: 0.9 }} />
+              <Image source={art} style={{ position: 'absolute', width: CHEST_W, height: CHEST_W, left: c.x - CHEST_W / 2, top: c.y - CHEST_W * 0.8 }} />
+            </View>
+          );
+        })}
+      </View>
 
       {s.embers.map((m) => (
         <Image key={m.id} source={ART.ember} style={[styles.ember, toScreen(m.x - 7, m.y - 9)]} />
       ))}
 
-      {s.enemies.map((e) => (
-        <Image
-          key={e.id}
-          source={e.hitFlash > 0 ? ART.wispHit : ART.wisp}
-          style={[styles.wisp, toScreen(e.x - 22, e.y - 22), e.slow > 0 && styles.slowed]}
-        />
-      ))}
+      {s.enemies.map((e) => {
+        const box = enemyBox(radiusOf(e));
+        const art = ENEMY_ART[e.kind];
+        return (
+          <View
+            key={e.id}
+            testID={`enemy-${e.kind}`}
+            style={[styles.enemy, { width: box, height: box }, toScreen(e.x - box / 2, e.y - box / 2), e.slow > 0 && e.frozen <= 0 && styles.slowed]}
+          >
+            <Image source={e.hitFlash > 0 ? art.hit : art.idle} style={styles.fill} resizeMode="contain" />
+            {e.frozen > 0 && <Image testID="frozen" source={ICE_ART} style={[styles.fill, styles.frozen]} resizeMode="contain" />}
+            {!ENEMIES[e.kind].boss && e.hp < e.maxHp && (
+              <View style={{ position: 'absolute', top: box, left: (box - ENEMY_BAR_W) / 2 }}>
+                <Meter frame={UI.enemyBar.standard.frame} fill={UI.enemyBar.standard.fill} size={UI_SIZE.enemyBar.standard} width={ENEMY_BAR_W} fraction={e.hp / e.maxHp} />
+              </View>
+            )}
+          </View>
+        );
+      })}
 
-      {s.bursts.map((b) => (
-        <Image key={b.id} source={ART.fireHit} style={[styles.burst, toScreen(b.x - 20, b.y - 20), { opacity: 1 - b.age / 0.3 }]} />
-      ))}
+      {s.bursts.map((b) => {
+        const box = BURST_BOX[b.kind];
+        return (
+          <Image
+            key={b.id}
+            source={BURST_ART[b.kind]}
+            resizeMode="contain"
+            style={[styles.burst, { width: box, height: box }, toScreen(b.x - box / 2, b.y - box / 2), { opacity: 1 - b.age / BURST_SECONDS[b.kind] }]}
+          />
+        );
+      })}
 
       <Image source={lanternArt} style={[styles.lantern, { left: cx - 38, top: cy - 58 }]} />
 
       {flamePositions(s).map((f) => (
         <Image
           key={f.kind}
-          source={f.kind === 'red' ? ART.redFlame : ART.blueFlame}
+          source={f.kind === 'red' ? redFrame : ART.blueFlame}
+          resizeMode="contain"
           style={[f.kind === s.lead ? styles.leadFlame : styles.flame, toScreen(f.x - (f.kind === s.lead ? 24 : 18), f.y - (f.kind === s.lead ? 28 : 22))]}
         />
       ))}
@@ -160,62 +387,141 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
         <Image source={fuzzyArt} style={styles.fuzzyImg} />
       </Pressable>
 
-      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(4,2,20,${(0.55 * (1 - light)).toFixed(3)})` }]} />
-
-      <View pointerEvents="none" style={[styles.hud, { paddingTop: insets.top + 8 }]}>
-        <Text style={styles.timer}>{clock(RUN_LENGTH - s.time)} until dawn</Text>
-        <View style={styles.barRow}>
-          <Text style={styles.barLabel}>Light</Text>
-          <View style={styles.bar}>
-            <View style={[styles.lightFill, { width: `${light * 100}%` }]} />
-          </View>
-        </View>
-        <View style={styles.barRow}>
-          <Text style={styles.barLabel}>Lv {s.level}</Text>
-          <View style={styles.bar}>
-            <View style={[styles.emberFill, { width: `${Math.min(1, s.xp / s.xpToNext) * 100}%` }]} />
-          </View>
-        </View>
-        {hint && <Text style={styles.hint}>{hint}</Text>}
+      <View pointerEvents="none" style={[styles.layer, { transform: [{ translateX: sx }, { translateY: sy }] }]}>
+        <Spores cols={sporeCols} rows={sporeRows} />
       </View>
+      {fogs.map((f) => (
+        <Image key={`f${f.key}`} source={WORLD_ART.fog} pointerEvents="none" style={{ position: 'absolute', left: f.left, top: f.top, width: fogW, height: fogH, opacity: 0.9 }} />
+      ))}
+
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(4,2,20,${(0.55 * (1 - light) + (night ? 0.25 : 0) + (biome.id === 'longNight' ? 0.2 : 0)).toFixed(3)})` }]} />
+
+      <View pointerEvents="box-none" style={[styles.hud, { paddingTop: insets.top + 8 }]}>
+        <View pointerEvents="box-none" style={styles.topRow}>
+          <Meter testID="light-bar" frame={UI.healthFrame} fill={healthFill} size={UI_SIZE.health} width={healthW} fraction={light}>
+            <Text style={styles.meterText}>
+              {Math.ceil(s.lantern.light)} / {s.lantern.maxLight}
+            </Text>
+          </Meter>
+          <View style={{ width: emberW, height: (emberW * UI_SIZE.emberCounter.h) / UI_SIZE.emberCounter.w }}>
+            <Image source={UI.emberCounter} style={styles.fill} />
+            <View style={[scaled(UI_SIZE.emberCounter.text, emberW / UI_SIZE.emberCounter.w), styles.center]}>
+              <Text testID="ember-count" style={styles.counterText}>
+                {s.embersCollected}
+              </Text>
+            </View>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Pause"
+            onPress={() => s.status === 'playing' && setPaused(true)}
+            hitSlop={8}
+            style={{ width: pauseSize, height: pauseSize }}
+          >
+            {({ pressed }) => (
+              <>
+                <Image source={pressed ? UI.roundPressed : UI.round} style={styles.fill} />
+                <Image source={UI.iconPause} style={[styles.fill, { transform: [{ scale: 0.55 }] }]} />
+              </>
+            )}
+          </Pressable>
+        </View>
+        <View pointerEvents="none" style={styles.subRow}>
+          <Text style={styles.timer}>{clock(RUN_LENGTH - s.time)} until dawn</Text>
+          <View style={styles.barRow}>
+            <Text style={styles.barLabel}>Lv {s.level}</Text>
+            <View style={styles.bar}>
+              <View style={[styles.emberFill, { width: `${Math.min(1, s.xp / s.xpToNext) * 100}%` }]} />
+            </View>
+          </View>
+          {boss && (
+            <View style={styles.bossBox}>
+              <Text style={styles.bossName}>{ENEMIES[boss.kind].name}</Text>
+              {boss.kind === 'longNight' ? (
+                <Meter testID="boss-bar" frame={UI.enemyBar.boss.frame} fill={UI.enemyBar.boss.fill} size={UI_SIZE.enemyBar.boss} width={Math.min(hudW, 330)} fraction={boss.hp / boss.maxHp} />
+              ) : (
+                <Meter testID="boss-bar" frame={UI.enemyBar.miniBoss.frame} fill={UI.enemyBar.miniBoss.fill} size={UI_SIZE.enemyBar.miniBoss} width={Math.min(hudW, 280)} fraction={boss.hp / boss.maxHp} />
+              )}
+            </View>
+          )}
+          {milestone && (
+            <View testID={`milestone-${milestone.kind}`} style={{ width: noticeW, height: MILESTONE_SIZE.h * mileK, alignSelf: 'center', marginTop: 8 }}>
+              <Image source={MILESTONE_ART[milestone.kind]} style={styles.fill} />
+              <View style={[scaled(MILESTONE_SIZE.text, mileK), styles.center]}>
+                <Text style={styles.noticeText} numberOfLines={1} adjustsFontSizeToFit>
+                  {milestone.text}
+                </Text>
+              </View>
+            </View>
+          )}
+          {notice && (
+            <View testID={`notice-${notice.kind}`} style={{ width: noticeW, height: UI_SIZE.notice.h * noticeK, alignSelf: 'center', marginTop: 8 }}>
+              <Image source={UI.notice[notice.kind]} style={styles.fill} />
+              <View style={[scaled(UI_SIZE.notice.text, noticeK), styles.center]}>
+                <Text style={styles.noticeText}>{notice.text}</Text>
+              </View>
+            </View>
+          )}
+        </View>
+      </View>
+
+      <Powers bottom={insets.bottom + 12} ice={s.cards.blueFlame > 0} combo={s.cards.combo > 0} fireBoost={fireBoost} iceBoost={iceBoost} />
 
       {s.status === 'choosing' && (
         <View style={styles.overlay}>
           <Text style={styles.overlayTitle}>Level up!</Text>
           <Text style={styles.overlaySub}>Pick one</Text>
-          {s.choices.map((c) => (
-            <Pressable
-              key={c}
-              accessibilityRole="button"
-              accessibilityLabel={CARD_INFO[c].title}
-              style={styles.card}
-              onPress={() => {
-                chooseCard(s, c);
-                redraw();
-              }}
-            >
-              <Image source={CARD_ART[c]} style={styles.cardArt} resizeMode="contain" />
-              <View style={styles.cardText}>
-                <Text style={styles.cardTitle}>
-                  {CARD_INFO[c].title}
-                  {s.cards[c] > 0 ? `  ·  Lv ${s.cards[c] + 1}` : ''}
-                </Text>
-                <Text style={styles.cardBody}>{CARD_INFO[c].text}</Text>
-              </View>
-            </Pressable>
-          ))}
+          <View style={styles.cardRow}>
+            {s.choices.map((c) => (
+              <Pressable
+                key={c}
+                accessibilityRole="button"
+                accessibilityLabel={CARD_INFO[c].title}
+                accessibilityHint={CARD_INFO[c].text}
+                style={({ pressed }) => [{ width: cardW, height: UI_SIZE.card.h * cardK }, pressed && styles.cardPressed]}
+                onPress={() => {
+                  chooseCard(s, c);
+                  redraw();
+                }}
+              >
+                <Image source={UI.card[CARD_INFO[c].rarity]} style={styles.fill} />
+                <Image source={CARD_ART[c]} style={[scaled(UI_SIZE.card.icon, cardK), { transform: [{ scale: 0.8 }] }]} resizeMode="contain" />
+                <View style={[scaled(UI_SIZE.card.text, cardK), styles.center, { paddingHorizontal: 4 }]}>
+                  <Text style={styles.cardTitle} numberOfLines={1} adjustsFontSizeToFit>
+                    {CARD_INFO[c].title}
+                  </Text>
+                  <Text style={styles.cardBody} numberOfLines={2}>
+                    {CARD_INFO[c].short}
+                  </Text>
+                  {s.cards[c] > 0 && <Text style={styles.cardLevel}>Lv {s.cards[c] + 1}</Text>}
+                </View>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      )}
+
+      {paused.current && s.status === 'playing' && (
+        <View style={styles.overlay}>
+          <Text style={styles.overlayTitle}>Paused</Text>
+          <ArtButton label="Resume" onPress={() => setPaused(false)} />
+          <ArtButton label="Restart" onPress={restart} />
         </View>
       )}
 
       {(s.status === 'lost' || s.status === 'won') && (
-        <View style={styles.overlay}>
-          <Text style={styles.overlayTitle}>{s.status === 'won' ? 'Dawn! You made it.' : 'The lantern went out'}</Text>
-          <Text style={styles.overlaySub}>
-            Survived {clock(s.time)} · {s.kills} shadows · level {s.level}
-          </Text>
-          <Pressable accessibilityRole="button" style={styles.again} onPress={restart}>
-            <Text style={styles.againText}>Play again</Text>
-          </Pressable>
+        <View style={[styles.overlay, styles.center]}>
+          <View style={{ width: panelW, height: UI_SIZE.results.h * panelK }}>
+            <Image source={s.status === 'won' ? UI.resultsVictory : UI.resultsDefeat} style={styles.fill} />
+            <View style={[scaled(UI_SIZE.results.content, panelK), styles.center, { gap: 10 }]}>
+              <Text style={[styles.overlayTitle, { fontSize: 24 }]}>{s.status === 'won' ? 'Dawn! You made it.' : 'The lantern went out'}</Text>
+              <Text style={styles.overlaySub}>
+                Survived {clock(s.time)} · {s.kills} shadows · level {s.level}
+              </Text>
+              <Text style={styles.overlaySub}>{s.embersCollected} embers collected</Text>
+              <ArtButton label="Play again" onPress={restart} width={Math.min(200, panelW * 0.6)} />
+            </View>
+          </View>
         </View>
       )}
     </View>
@@ -225,32 +531,42 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#0b0720', overflow: 'hidden' },
   tile: { position: 'absolute', width: TILE, height: TILE },
-  glow: { position: 'absolute', backgroundColor: 'rgba(255,190,90,0.10)' },
+  layer: { position: 'absolute', left: 0, top: 0, width: 0, height: 0, overflow: 'visible' },
   ember: { position: 'absolute', width: 14, height: 18 },
-  wisp: { position: 'absolute', width: 44, height: 44 },
+  enemy: { position: 'absolute' },
+  fill: { position: 'absolute', left: 0, top: 0, width: '100%', height: '100%' },
+  frozen: { opacity: 0.8 },
   slowed: { opacity: 0.65 },
-  burst: { position: 'absolute', width: 40, height: 40 },
+  burst: { position: 'absolute' },
   lantern: { position: 'absolute', width: 76, height: 116 },
   flame: { position: 'absolute', width: 36, height: 44 },
   leadFlame: { position: 'absolute', width: 48, height: 56 },
   fuzzy: { position: 'absolute', width: 48, height: 46 },
+  powers: { position: 'absolute', left: 16, flexDirection: 'row', gap: 8 },
+  power: { width: 44, height: 44, opacity: 0.95 },
+  powerBoost: { transform: [{ scale: 1.18 }] },
   fuzzyImg: { width: 48, height: 46, resizeMode: 'contain' },
+  center: { alignItems: 'center', justifyContent: 'center' },
   hud: { position: 'absolute', left: 16, right: 16, top: 0, gap: 6 },
+  topRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  subRow: { gap: 6 },
+  meterText: { color: '#ffffff', fontWeight: '800', fontSize: 13, textAlign: 'center', textShadowColor: '#000', textShadowRadius: 3 },
+  counterText: { color: '#ffe3a8', fontWeight: '800', fontSize: 16 },
+  noticeText: { color: '#ffffff', fontWeight: '700', fontSize: 14, textAlign: 'center' },
+  buttonText: { color: '#ffe3a8', fontSize: 18, fontWeight: '800' },
   timer: { color: '#ffe3a8', fontSize: 22, fontWeight: '800', textAlign: 'center' },
   barRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   barLabel: { color: '#ffffff', width: 44, fontWeight: '700' },
   bar: { flex: 1, height: 10, borderRadius: 5, backgroundColor: 'rgba(255,255,255,0.15)', overflow: 'hidden' },
-  lightFill: { height: '100%', backgroundColor: '#ffc24a' },
   emberFill: { height: '100%', backgroundColor: '#ff6a00' },
-  hint: { color: '#ffffff', textAlign: 'center', marginTop: 10, fontSize: 16, fontWeight: '600' },
+  bossBox: { marginTop: 6, gap: 4, alignItems: 'center' },
+  bossName: { color: '#e9d8ff', fontWeight: '800', textAlign: 'center' },
   overlay: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(8,4,28,0.86)', justifyContent: 'center', padding: 24, gap: 12 },
   overlayTitle: { color: '#ffe3a8', fontSize: 30, fontWeight: '800', textAlign: 'center' },
   overlaySub: { color: '#ffffff', fontSize: 16, textAlign: 'center', marginBottom: 8 },
-  card: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14, borderRadius: 16, backgroundColor: '#2a1b5c', borderWidth: 2, borderColor: '#7a5cff' },
-  cardArt: { width: 52, height: 52 },
-  cardText: { flex: 1, gap: 2 },
-  cardTitle: { color: '#ffffff', fontSize: 18, fontWeight: '800' },
-  cardBody: { color: '#d9d0ff', fontSize: 14 },
-  again: { alignSelf: 'center', marginTop: 8, paddingHorizontal: 28, paddingVertical: 14, borderRadius: 24, backgroundColor: '#ff6a00' },
-  againText: { color: '#ffffff', fontSize: 18, fontWeight: '800' },
+  cardRow: { flexDirection: 'row', justifyContent: 'center', gap: 8 },
+  cardPressed: { transform: [{ scale: 0.96 }] },
+  cardTitle: { color: '#ffffff', fontSize: 13, fontWeight: '800', textAlign: 'center' },
+  cardBody: { color: '#d9d0ff', fontSize: 11, textAlign: 'center' },
+  cardLevel: { color: '#ffe3a8', fontSize: 11, fontWeight: '800' },
 });
