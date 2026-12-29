@@ -113,3 +113,9 @@ it('shows a reward banner just after Revive', async () => {
   await renderRun(run);
   expect(screen.getByText('Revive! The lantern relit.')).toBeTruthy();
 });
+
+it('draws the lantern light pool and forest scenery around the lantern', async () => {
+  await renderRun();
+  expect(screen.getByTestId('light-pool')).toBeTruthy();
+  expect(screen.queryAllByTestId(/^prop-/).length).toBeGreaterThan(0);
+});

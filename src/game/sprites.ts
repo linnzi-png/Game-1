@@ -106,3 +106,24 @@ export const UI_SIZE = {
   notice: { w: 512, h: 128, text: [118, 24, 371, 80] },
   results: { w: 760, h: 780, content: [64, 128, 632, 532] },
 } as const;
+
+/** Phase 4 environment art (Linnzi), trimmed and sized by tools/prepare_phase4_art.py. */
+export const WORLD_ART = {
+  props: {
+    tree: require('../../assets/world/tree.png'),
+    mushrooms: require('../../assets/world/mushrooms.png'),
+    bush: require('../../assets/world/bush.png'),
+    crystals: require('../../assets/world/crystals.png'),
+    log: require('../../assets/world/log.png'),
+    boulder: require('../../assets/world/boulder.png'),
+    arch: require('../../assets/world/arch.png'),
+    runeStone: require('../../assets/world/rune-stone.png'),
+  },
+  decals: {
+    stones: require('../../assets/world/stepping-stones.png'),
+    darkness: require('../../assets/world/darkness-pool.png'),
+  },
+  lightPool: require('../../assets/world/light-pool.png'),
+  fog: require('../../assets/world/fog.png'),
+  spores: require('../../assets/world/spores.png'),
+} as const;

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Image, type ImageSourcePropType, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -17,10 +17,18 @@ import {
   step,
   swapLead,
 } from '../game/sim';
-import { ART, BURST_ART, CARD_ART, ENEMY_ART, ICE_ART, RED_FLAME_FRAMES, UI, UI_SIZE } from '../game/sprites';
+import { ART, BURST_ART, CARD_ART, ENEMY_ART, ICE_ART, RED_FLAME_FRAMES, UI, UI_SIZE, WORLD_ART } from '../game/sprites';
+import { type CellRange, cellsInView, DECAL_SIZE, PROP_SIZE, sceneryInCells } from '../game/scenery';
 
 const TICK = 1 / 60;
 const TILE = 256;
+const SPORE_W = 512;
+const SPORE_H = 256;
+/** Two slow fog banks: speed in points per second, start offset (0-1), height on screen (0-1). */
+const FOG_BANKS = [
+  { speed: 9, phase: 0.1, top: 0.32 },
+  { speed: 6, phase: 0.6, top: 0.74 },
+];
 /** Art box size for an enemy: a square a little wider than its body. */
 const enemyBox = (radius: number) => Math.round(radius * 2.2);
 /** Burst art size, by kind. Steam covers the blast's reach. */
@@ -30,6 +38,29 @@ const NOTICE_SECONDS = 3;
 const ENEMY_BAR_W = 56;
 
 type Rect = readonly [number, number, number, number];
+
+/** Ground decals (stepping stones, darkness pools) in world space. Redraws only when the visible cells change. */
+const Decals = memo(function Decals(range: CellRange) {
+  return sceneryInCells(range).decals.map((d) => {
+    const z = DECAL_SIZE[d.kind];
+    return <Image key={d.key} testID={`decal-${d.kind}`} source={WORLD_ART.decals[d.kind]} style={{ position: 'absolute', width: z.w, height: z.h, left: d.x - z.w / 2, top: d.y - z.h / 2 }} />;
+  });
+});
+
+/** Standing props in world space, back to front, each standing on its point. */
+const Props = memo(function Props(range: CellRange) {
+  return sceneryInCells(range).props.map((p) => {
+    const z = PROP_SIZE[p.kind];
+    return <Image key={p.key} testID={`prop-${p.kind}`} source={WORLD_ART.props[p.kind]} style={{ position: 'absolute', width: z.w, height: z.h, left: p.x - z.w / 2, top: p.y - z.h }} />;
+  });
+});
+
+/** A grid of firefly tiles; the parent layer slides it. */
+const Spores = memo(function Spores({ cols, rows }: { cols: number; rows: number }) {
+  const tiles = [];
+  for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) tiles.push(<Image key={`${c},${r}`} source={WORLD_ART.spores} style={{ position: 'absolute', left: c * SPORE_W, top: r * SPORE_H, width: SPORE_W, height: SPORE_H, opacity: 0.8 }} />);
+  return tiles;
+});
 
 /** A frame image with a fill strip clipped to `fraction`, all scaled to `width`. */
 function Meter(props: { frame: ImageSourcePropType; fill: ImageSourcePropType; size: { w: number; h: number; fill: Rect }; width: number; fraction: number; children?: React.ReactNode; testID?: string }) {
@@ -128,6 +159,23 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
   const oy = -(((s.lantern.y - cy) % TILE) + TILE) % TILE;
   const tiles = [];
   for (let x = ox; x < size.w; x += TILE) for (let y = oy; y < size.h; y += TILE) tiles.push({ x, y });
+  const cells = cellsInView(s.lantern.x - cx, s.lantern.y - cy, s.lantern.x - cx + size.w, s.lantern.y - cy + size.h);
+  // Scenery sits in world space inside one moving layer, so a frame only moves the layer.
+  const worldShift = { transform: [{ translateX: cx - s.lantern.x }, { translateY: cy - s.lantern.y }] };
+
+  // Fog banks drift across the screen; spores tile the screen and drift up.
+  const fogW = size.w * 1.3;
+  const fogH = fogW / 2;
+  const fogs = FOG_BANKS.map((f, n) => {
+    const span = size.w + fogW;
+    const x = ((((s.time * f.speed + f.phase * span - s.lantern.x * 0.15) % span) + span) % span) - fogW;
+    return { key: n, left: x, top: size.h * f.top - fogH / 2 };
+  });
+  const sx = -((((s.lantern.x * 0.3 + s.time * 4) % SPORE_W) + SPORE_W) % SPORE_W);
+  const sy = -((((s.lantern.y * 0.3 + s.time * 10) % SPORE_H) + SPORE_H) % SPORE_H);
+  const sporeCols = Math.ceil(size.w / SPORE_W) + 1;
+  const sporeRows = Math.ceil(size.h / SPORE_H) + 1;
+  const poolW = 280 + 420 * light;
 
   const lanternArt = light > 0.6 ? ART.lanternHealthy : light > 0.25 ? ART.lanternDamaged : ART.lanternCritical;
   const fuzzyArt =
@@ -183,13 +231,19 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
         <Image key={`${t.x},${t.y}`} source={ART.ground} style={[styles.tile, { left: t.x, top: t.y }]} />
       ))}
 
-      <View
-        pointerEvents="none"
-        style={[
-          styles.glow,
-          { width: 160 + 260 * light, height: 160 + 260 * light, borderRadius: 200, left: cx - (80 + 130 * light), top: cy - (80 + 130 * light) },
-        ]}
+      <View pointerEvents="none" style={[styles.layer, worldShift]}>
+        <Decals i0={cells.i0} i1={cells.i1} j0={cells.j0} j1={cells.j1} />
+      </View>
+
+      <Image
+        testID="light-pool"
+        source={WORLD_ART.lightPool}
+        style={{ position: 'absolute', width: poolW, height: poolW * 0.75, left: cx - poolW / 2, top: cy + 30 - poolW * 0.375, opacity: 0.6 + 0.4 * light }}
       />
+
+      <View pointerEvents="none" style={[styles.layer, worldShift]}>
+        <Props i0={cells.i0} i1={cells.i1} j0={cells.j0} j1={cells.j1} />
+      </View>
 
       {s.embers.map((m) => (
         <Image key={m.id} source={ART.ember} style={[styles.ember, toScreen(m.x - 7, m.y - 9)]} />
@@ -247,6 +301,13 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
       >
         <Image source={fuzzyArt} style={styles.fuzzyImg} />
       </Pressable>
+
+      <View pointerEvents="none" style={[styles.layer, { transform: [{ translateX: sx }, { translateY: sy }] }]}>
+        <Spores cols={sporeCols} rows={sporeRows} />
+      </View>
+      {fogs.map((f) => (
+        <Image key={`f${f.key}`} source={WORLD_ART.fog} pointerEvents="none" style={{ position: 'absolute', left: f.left, top: f.top, width: fogW, height: fogH, opacity: 0.9 }} />
+      ))}
 
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(4,2,20,${(0.55 * (1 - light) + (night ? 0.25 : 0)).toFixed(3)})` }]} />
 
@@ -373,7 +434,7 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#0b0720', overflow: 'hidden' },
   tile: { position: 'absolute', width: TILE, height: TILE },
-  glow: { position: 'absolute', backgroundColor: 'rgba(255,190,90,0.10)' },
+  layer: { position: 'absolute', left: 0, top: 0, width: 0, height: 0, overflow: 'visible' },
   ember: { position: 'absolute', width: 14, height: 18 },
   enemy: { position: 'absolute' },
   fill: { position: 'absolute', left: 0, top: 0, width: '100%', height: '100%' },
