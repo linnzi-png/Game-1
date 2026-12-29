@@ -6,6 +6,9 @@ import type { Pose } from '../game/clips';
  * so every clip of a character lines up with the others. The whole sheet stays loaded and only slides, which
  * avoids the flicker of swapping images every frame.
  */
+// Only set when mirrored: React Native rejects a transform that is undefined.
+const MIRROR = { transform: [{ scaleX: -1 }] };
+
 export function Sprite({
   pose,
   x,
@@ -33,7 +36,7 @@ export function Sprite({
     <View
       testID={testID}
       pointerEvents="none"
-      style={{ position: 'absolute', left, top: y - rig.ry * k, width: w, height: h, overflow: 'hidden', opacity, transform: flip ? [{ scaleX: -1 }] : undefined }}
+      style={[{ position: 'absolute', left, top: y - rig.ry * k, width: w, height: h, overflow: 'hidden', opacity }, flip && MIRROR]}
     >
       <Image source={clip.sheet} style={{ position: 'absolute', left: -frame * w, top: 0, width: w * clip.ms.length, height: h }} />
     </View>
