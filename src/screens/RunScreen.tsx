@@ -17,6 +17,13 @@ import {
   type RunState,
   RUN_LENGTH,
   bossOnField,
+  ELITE_SIZE,
+  FALLEN_SECONDS,
+  PICKUP_SECONDS,
+  SHADE_RANGE,
+  shieldUp,
+  TRAP_RADIUS,
+  TRAP_SECONDS,
   radiusOf,
   chooseCard,
   flamePositions,
@@ -25,7 +32,14 @@ import {
   step,
   swapLead,
 } from '../game/sim';
-import { ART, BURST_ART, CARD_ART, ENEMY_ART, ICE_ART, MILESTONE_ART, MILESTONE_SIZE, POWER_ART, RED_FLAME_FRAMES, UI, UI_SIZE, WORLD_ART } from '../game/sprites';
+import { ART, BURST_ART, CARD_ART, CHEST_ART, CHEST_ASPECT, CHEST_GROUND, FX, ICE_ART, MILESTONE_ART, MILESTONE_SIZE, POWER_ART, UI, UI_SIZE, WORLD_ART } from '../game/sprites';
+import { defeatPose, enemyPose, flamePose, lanternPose, pickupPose } from '../game/clips';
+import { Sprite } from './Sprite';
+import { Unlocks } from './Unlocks';
+import { audio } from '../game/audio';
+import { musicFor } from '../game/soundPlan';
+import type { AchievementId, Settings } from '../game/progress';
+import { ArtButton, clock } from './ui';
 import { type CellRange, cellsInView, DECAL_SIZE, PROP_SIZE, sceneryInCells } from '../game/scenery';
 
 const TICK = 1 / 60;
@@ -40,15 +54,21 @@ const FOG_BANKS = [
 /** Art box size for an enemy: a square a little wider than its body. */
 const enemyBox = (radius: number) => Math.round(radius * 2.2);
 /** Burst art size, by kind. Steam covers the blast's reach. */
-const BURST_BOX = { fire: 40, ice: 52, steam: 150 } as const;
-const RED_FPS = 8;
+const BURST_BOX: Record<keyof typeof BURST_SECONDS, number> = { fire: 40, ice: 52, steam: 150, crit: 72, dark: 200, heal: 170, shield: 140 };
+/** Fire and ice hits also draw a short streak coming in from the flame. */
+const STREAK = { w: 56, h: 28 };
+const STATUS_ICON = 22;
+const SHIELD_BOX = 140;
+const WARNING_BOX = 170;
+const ORB_BOX = 24;
+const ORB_PERIOD = 0.8;
 const NOTICE_SECONDS = 3;
 const MILESTONE_SECONDS = 3.5;
 const BIOME_FADE = 4;
 /** Chest glow colours, matching the upgrade card frames. */
 const RARITY_COLOR: Record<Rarity, string> = { common: '#d8d4e8', rare: '#5ab4e0', epic: '#c064d8', legendary: '#f0c050' };
 const RARITY_NAME: Record<Rarity, string> = { common: 'Common', rare: 'Rare', epic: 'Epic', legendary: 'Legendary' };
-const CHEST_W = 72;
+const CHEST_W = 110;
 const PORTAL_W = 130;
 
 /** The milestone banner to show at time t, if any: new biomes, ambushes and bosses. */
@@ -135,29 +155,17 @@ function Meter(props: { frame: ImageSourcePropType; fill: ImageSourcePropType; s
   );
 }
 
-/** One of Linnzi's wide buttons with a text label. */
-function ArtButton({ label, onPress, width = 200 }: { label: string; onPress: () => void; width?: number }) {
-  const h = (width * UI_SIZE.button.h) / UI_SIZE.button.w;
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={{ width, height: h, alignSelf: 'center' }}>
-      {({ pressed }) => (
-        <>
-          <Image source={pressed ? UI.buttonPressed : UI.button} style={styles.fill} />
-          <View style={[styles.fill, styles.center]}>
-            <Text style={styles.buttonText}>{label}</Text>
-          </View>
-        </>
-      )}
-    </Pressable>
-  );
+export interface RunScreenProps {
+  initialRun?: RunState;
+  /** Called once when a run ends; returns the achievements it unlocked so the results can show them. */
+  onFinish?: (run: RunState) => AchievementId[];
+  /** Back to the start screen. */
+  onHome?: () => void;
+  settings?: Settings;
+  onSettings?: (s: Settings) => void;
 }
 
-function clock(seconds: number) {
-  const s = Math.max(0, Math.ceil(seconds));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
-
-export function RunScreen({ initialRun }: { initialRun?: RunState }) {
+export function RunScreen({ initialRun, onFinish, onHome, settings, onSettings }: RunScreenProps) {
   const insets = useSafeAreaInsets();
   const run = useRef<RunState>(initialRun ?? newRun());
   const move = useRef({ x: 0, y: 0 });
@@ -165,6 +173,7 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
   const [size, setSize] = useState({ w: 390, h: 844 });
   const blueSince = useRef<number | null>(null);
   const paused = useRef(false);
+  const [unlocked, setUnlocked] = useState<AchievementId[]>([]);
 
   // Game loop: fixed 1/60 s steps, drawn once per animation frame.
   useEffect(() => {
@@ -180,13 +189,30 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
           carry -= TICK;
         }
       }
+      const r = run.current;
+      if (r.sounds.length > 0) audio.play(r.sounds.splice(0), now / 1000);
+      audio.music(r.status === 'lost' || r.status === 'won' ? null : musicFor(r));
       last = now;
       redraw();
       raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      audio.music(null);
+    };
   }, []);
+
+  // Report each finished run once, for saved progress and achievements.
+  const status = run.current.status;
+  const reported = useRef<RunState | null>(null);
+  useEffect(() => {
+    const r = run.current;
+    if ((status === 'lost' || status === 'won') && reported.current !== r) {
+      reported.current = r;
+      setUnlocked(onFinish?.(r) ?? []);
+    }
+  }, [status, onFinish]);
 
   const pan = useMemo(
     () =>
@@ -244,7 +270,8 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
   const canSwap = s.flames.length > 1 && s.swapCooldown === 0;
   const boss = bossOnField(s);
   const night = s.enemies.some((e) => e.kind === 'longNight' && e.hp > 0);
-  const redFrame = RED_FLAME_FRAMES[Math.floor(s.time * RED_FPS) % RED_FLAME_FRAMES.length];
+  const owlWarning = s.enemies.some((e) => e.kind === 'owl' && e.mode === 'telegraph' && e.hp > 0);
+  const restoring = lanternPose(s);
 
   let notice: { kind: 'warning' | 'reward' | 'tutorial'; text: string } | null = null;
   if (s.status === 'playing') {
@@ -258,6 +285,7 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
     run.current = newRun();
     blueSince.current = null;
     paused.current = false;
+    setUnlocked([]);
     move.current = { x: 0, y: 0 };
     redraw();
   }
@@ -318,33 +346,74 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
           const w = PORTAL_W * (0.4 + 0.6 * grow);
           return <Image key={p.id} testID="portal" source={WORLD_ART.portal} style={{ position: 'absolute', width: w, height: w, left: p.x - w / 2, top: p.y - w / 2, opacity: fade }} />;
         })}
+        {s.traps.map((t) => (
+          <Image
+            key={t.id}
+            testID="frost-trap"
+            source={FX.frostTrap}
+            style={{ position: 'absolute', width: TRAP_RADIUS * 2, height: TRAP_RADIUS * 2, left: t.x - TRAP_RADIUS, top: t.y - TRAP_RADIUS, opacity: Math.min(1, (TRAP_SECONDS - t.age) / 0.6) }}
+          />
+        ))}
         {s.chests.map((c) => {
-          const art = c.openedAt < 0 ? WORLD_ART.chest.closed : s.time - c.openedAt < CHEST_OPEN_SECONDS / 3 ? WORLD_ART.chest.opening : WORLD_ART.chest.open;
-          const glow = CHEST_W * 2.2;
+          const set = CHEST_ART[c.rarity];
+          const art = c.openedAt < 0 ? set.closed : s.time - c.openedAt < CHEST_OPEN_SECONDS / 3 ? set.opening : set.open;
+          const glow = CHEST_W * 1.8;
+          const h = CHEST_W * CHEST_ASPECT;
           return (
             <View key={c.id} testID={`chest-${c.rarity}`} accessibilityLabel={`${RARITY_NAME[c.rarity]} chest`}>
               <Image source={WORLD_ART.lightPool} tintColor={RARITY_COLOR[c.rarity]} style={{ position: 'absolute', width: glow, height: glow * 0.75, left: c.x - glow / 2, top: c.y - glow * 0.375, opacity: 0.9 }} />
-              <Image source={art} style={{ position: 'absolute', width: CHEST_W, height: CHEST_W, left: c.x - CHEST_W / 2, top: c.y - CHEST_W * 0.8 }} />
+              <Image source={art} style={{ position: 'absolute', width: CHEST_W, height: h, left: c.x - CHEST_W / 2, top: c.y - h * CHEST_GROUND }} />
             </View>
           );
         })}
       </View>
 
       {s.embers.map((m) => (
-        <Image key={m.id} source={ART.ember} style={[styles.ember, toScreen(m.x - 7, m.y - 9)]} />
+        <Image key={m.id} source={ART.ember} style={[styles.ember, toScreen(m.x - 8, m.y - 10)]} />
       ))}
+      {s.essences.map((m) => (
+        <Image key={m.id} testID="light-essence" source={ART.lightEssence} style={[styles.essence, toScreen(m.x - 11, m.y - 14)]} />
+      ))}
+      {s.pickups.map((p) => {
+        const age = s.time - p.at;
+        const at = toScreen(p.x, p.y);
+        if (p.kind === 'ember') return <Sprite key={p.id} pose={pickupPose(age * 1000)} x={at.left} y={at.top} size={22} />;
+        const k = 1 - age / PICKUP_SECONDS;
+        return <Image key={p.id} source={ART.lightEssence} style={[styles.essence, { left: at.left - 11, top: at.top - 14 - 20 * (1 - k), opacity: k }]} />;
+      })}
+
+      {s.fallen.map((f) => {
+        const at = toScreen(f.x, f.y);
+        const box = enemyBox(ENEMIES[f.kind].radius * (f.elite ? ELITE_SIZE : 1));
+        const age = s.time - f.at;
+        return <Sprite key={f.id} testID={`fallen-${f.kind}`} pose={defeatPose(f.kind, age * 1000)} x={at.left} y={at.top} size={box} opacity={Math.min(1, (FALLEN_SECONDS - age) / 0.2)} />;
+      })}
 
       {s.enemies.map((e) => {
         const box = enemyBox(radiusOf(e));
-        const art = ENEMY_ART[e.kind];
+        const draining = e.kind === 'shade' && e.frozen <= 0 && Math.hypot(e.x - s.lantern.x, e.y - s.lantern.y) <= SHADE_RANGE;
+        const orb = ((s.time + e.id * 0.37) % ORB_PERIOD) / ORB_PERIOD;
         return (
           <View
             key={e.id}
             testID={`enemy-${e.kind}`}
             style={[styles.enemy, { width: box, height: box }, toScreen(e.x - box / 2, e.y - box / 2), e.slow > 0 && e.frozen <= 0 && styles.slowed]}
           >
-            <Image source={e.hitFlash > 0 ? art.hit : art.idle} style={styles.fill} resizeMode="contain" />
+            <Sprite pose={enemyPose(s, e)} x={box / 2} y={box / 2} size={box} />
             {e.frozen > 0 && <Image testID="frozen" source={ICE_ART} style={[styles.fill, styles.frozen]} resizeMode="contain" />}
+            {(e.burn > 0 || e.frozen > 0) && (
+              <View testID={e.frozen > 0 ? 'status-frozen' : 'status-burn'} style={[styles.statusRow, { top: -STATUS_ICON, width: box }]}>
+                {e.burn > 0 && <Image source={FX.burn} style={styles.statusIcon} />}
+                {e.frozen > 0 && <Image source={FX.frozen} style={styles.statusIcon} />}
+              </View>
+            )}
+            {draining && (
+              <Image
+                testID="shadow-orb"
+                source={FX.shadowOrb}
+                style={{ position: 'absolute', width: ORB_BOX, height: ORB_BOX, left: box / 2 + (s.lantern.x - e.x) * orb - ORB_BOX / 2, top: box / 2 + (s.lantern.y - e.y) * orb - ORB_BOX / 2, opacity: 1 - orb * 0.5 }}
+              />
+            )}
             {!ENEMIES[e.kind].boss && e.hp < e.maxHp && (
               <View style={{ position: 'absolute', top: box, left: (box - ENEMY_BAR_W) / 2 }}>
                 <Meter frame={UI.enemyBar.standard.frame} fill={UI.enemyBar.standard.fill} size={UI_SIZE.enemyBar.standard} width={ENEMY_BAR_W} fraction={e.hp / e.maxHp} />
@@ -356,26 +425,43 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
 
       {s.bursts.map((b) => {
         const box = BURST_BOX[b.kind];
+        const fade = 1 - b.age / BURST_SECONDS[b.kind];
+        const streak = b.angle !== undefined && (b.kind === 'fire' || b.kind === 'ice');
+        const back = streak ? toScreen(b.x - Math.cos(b.angle!) * STREAK.w * 0.5, b.y - Math.sin(b.angle!) * STREAK.w * 0.5) : null;
         return (
-          <Image
-            key={b.id}
-            source={BURST_ART[b.kind]}
-            resizeMode="contain"
-            style={[styles.burst, { width: box, height: box }, toScreen(b.x - box / 2, b.y - box / 2), { opacity: 1 - b.age / BURST_SECONDS[b.kind] }]}
-          />
+          <View key={b.id} pointerEvents="none">
+            {back && (
+              <Image
+                source={b.kind === 'fire' ? FX.fireStreak : FX.iceStreak}
+                resizeMode="contain"
+                style={[styles.burst, { width: STREAK.w, height: STREAK.h, left: back.left - STREAK.w / 2, top: back.top - STREAK.h / 2, opacity: fade, transform: [{ rotate: `${b.angle}rad` }] }]}
+              />
+            )}
+            <Image source={BURST_ART[b.kind]} resizeMode="contain" style={[styles.burst, { width: box, height: box }, toScreen(b.x - box / 2, b.y - box / 2), { opacity: fade }]} />
+          </View>
         );
       })}
 
-      <Image source={lanternArt} style={[styles.lantern, { left: cx - 38, top: cy - 58 }]} />
-
-      {flamePositions(s).map((f) => (
+      {owlWarning && (
         <Image
-          key={f.kind}
-          source={f.kind === 'red' ? redFrame : ART.blueFlame}
-          resizeMode="contain"
-          style={[f.kind === s.lead ? styles.leadFlame : styles.flame, toScreen(f.x - (f.kind === s.lead ? 24 : 18), f.y - (f.kind === s.lead ? 28 : 22))]}
+          testID="owl-warning"
+          source={FX.warning}
+          style={{ position: 'absolute', width: WARNING_BOX, height: WARNING_BOX, left: cx - WARNING_BOX / 2, top: cy - WARNING_BOX / 2, opacity: 0.6 + 0.4 * Math.abs(Math.sin(s.time * 12)) }}
         />
-      ))}
+      )}
+      {restoring ? (
+        <Sprite testID="lantern-restore" pose={restoring} x={cx} y={cy} size={116} />
+      ) : (
+        <Image source={lanternArt} style={[styles.lantern, { left: cx - 38, top: cy - 58 }]} />
+      )}
+      {shieldUp(s) && (
+        <Image testID="shield" source={FX.shield} style={{ position: 'absolute', width: SHIELD_BOX, height: SHIELD_BOX, left: cx - SHIELD_BOX / 2, top: cy - SHIELD_BOX / 2, opacity: 0.75 }} />
+      )}
+
+      {flamePositions(s).map((f) => {
+        const at = toScreen(f.x, f.y);
+        return <Sprite key={f.kind} testID={`flame-${f.kind}`} pose={flamePose(s, f.kind)} x={at.left} y={at.top} size={f.kind === s.lead ? 56 : 44} />;
+      })}
 
       <Pressable
         accessibilityRole="button"
@@ -480,6 +566,7 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
                 accessibilityHint={CARD_INFO[c].text}
                 style={({ pressed }) => [{ width: cardW, height: UI_SIZE.card.h * cardK }, pressed && styles.cardPressed]}
                 onPress={() => {
+                  audio.play(['upgradeSelect']);
                   chooseCard(s, c);
                   redraw();
                 }}
@@ -506,6 +593,13 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
           <Text style={styles.overlayTitle}>Paused</Text>
           <ArtButton label="Resume" onPress={() => setPaused(false)} />
           <ArtButton label="Restart" onPress={restart} />
+          {settings && onSettings && (
+            <>
+              <ArtButton testID="toggle-music" label={`Music: ${settings.music ? 'On' : 'Off'}`} onPress={() => onSettings({ ...settings, music: !settings.music })} />
+              <ArtButton testID="toggle-sfx" label={`Sound effects: ${settings.sfx ? 'On' : 'Off'}`} onPress={() => onSettings({ ...settings, sfx: !settings.sfx })} />
+            </>
+          )}
+          {onHome && <ArtButton label="Quit to title" onPress={onHome} />}
         </View>
       )}
 
@@ -519,8 +613,12 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
                 Survived {clock(s.time)} · {s.kills} shadows · level {s.level}
               </Text>
               <Text style={styles.overlaySub}>{s.embersCollected} embers collected</Text>
-              <ArtButton label="Play again" onPress={restart} width={Math.min(200, panelW * 0.6)} />
+              {unlocked.length > 0 && <Unlocks ids={unlocked} size={Math.min(60, panelW / 6.5)} />}
             </View>
+          </View>
+          <View style={styles.resultButtons}>
+            <ArtButton label="Play again" onPress={restart} width={Math.min(180, panelW * 0.48)} />
+            {onHome && <ArtButton label="Title screen" onPress={onHome} width={Math.min(180, panelW * 0.48)} />}
           </View>
         </View>
       )}
@@ -532,15 +630,16 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#0b0720', overflow: 'hidden' },
   tile: { position: 'absolute', width: TILE, height: TILE },
   layer: { position: 'absolute', left: 0, top: 0, width: 0, height: 0, overflow: 'visible' },
-  ember: { position: 'absolute', width: 14, height: 18 },
+  ember: { position: 'absolute', width: 16, height: 21 },
+  essence: { position: 'absolute', width: 22, height: 28 },
+  statusRow: { position: 'absolute', left: 0, flexDirection: 'row', justifyContent: 'center', gap: 2 },
+  statusIcon: { width: STATUS_ICON, height: STATUS_ICON },
   enemy: { position: 'absolute' },
   fill: { position: 'absolute', left: 0, top: 0, width: '100%', height: '100%' },
   frozen: { opacity: 0.8 },
   slowed: { opacity: 0.65 },
   burst: { position: 'absolute' },
   lantern: { position: 'absolute', width: 76, height: 116 },
-  flame: { position: 'absolute', width: 36, height: 44 },
-  leadFlame: { position: 'absolute', width: 48, height: 56 },
   fuzzy: { position: 'absolute', width: 48, height: 46 },
   powers: { position: 'absolute', left: 16, flexDirection: 'row', gap: 8 },
   power: { width: 44, height: 44, opacity: 0.95 },
@@ -565,6 +664,7 @@ const styles = StyleSheet.create({
   overlayTitle: { color: '#ffe3a8', fontSize: 30, fontWeight: '800', textAlign: 'center' },
   overlaySub: { color: '#ffffff', fontSize: 16, textAlign: 'center', marginBottom: 8 },
   cardRow: { flexDirection: 'row', justifyContent: 'center', gap: 8 },
+  resultButtons: { flexDirection: 'row', justifyContent: 'center', gap: 8, marginTop: 12 },
   cardPressed: { transform: [{ scale: 0.96 }] },
   cardTitle: { color: '#ffffff', fontSize: 13, fontWeight: '800', textAlign: 'center' },
   cardBody: { color: '#d9d0ff', fontSize: 11, textAlign: 'center' },

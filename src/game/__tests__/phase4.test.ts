@@ -190,7 +190,11 @@ describe('chests', () => {
     const common = quietRun();
     common.lantern.light = 10;
     const t = openChest(common, 'common');
-    expect(t === '+6 embers' ? common.embersCollected : common.lantern.light).toBe(t === '+6 embers' ? 6 : 35);
+    if (t === '+6 embers') expect(common.embersCollected).toBe(6);
+    else {
+      expect(t).toBe('2 Light Essences');
+      expect(common.essences).toHaveLength(2);
+    }
   });
 });
 

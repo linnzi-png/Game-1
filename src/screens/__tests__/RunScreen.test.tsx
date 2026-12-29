@@ -3,6 +3,10 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { makeEnemy, newRun } from '../../game/sim';
 import { RunScreen } from '../RunScreen';
 
+// The game loop runs on animation frames; fake timers keep it from racing the test. Advance them to play the game.
+beforeEach(() => jest.useFakeTimers());
+afterEach(() => jest.useRealTimers());
+
 const metrics = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 47, left: 0, right: 0, bottom: 34 } };
 
 async function renderRun(run = newRun(1)) {
@@ -142,4 +146,51 @@ it('draws a chest with its rarity, a portal, and the chest reward banner', async
   expect(screen.getByLabelText('Epic chest')).toBeTruthy();
   expect(screen.getByTestId('portal')).toBeTruthy();
   expect(screen.getByText('Epic chest: Fire Power +1')).toBeTruthy();
+});
+
+it('shows new achievements on the results and draws the new effects', async () => {
+  const run = newRun(1);
+  run.status = 'won';
+  run.time = 600;
+  const onFinish = jest.fn(() => ['firstLight' as const]);
+  await render(
+    <SafeAreaProvider initialMetrics={metrics}>
+      <RunScreen initialRun={run} onFinish={onFinish} onHome={() => {}} />
+    </SafeAreaProvider>,
+  );
+  expect(onFinish).toHaveBeenCalledTimes(1);
+  expect(screen.getByTestId('unlock-firstLight')).toBeTruthy();
+  expect(screen.getByText('Title screen')).toBeTruthy();
+});
+
+it('draws rarity chests, essences, the shield and the owl warning', async () => {
+  const run = newRun(1);
+  run.spawnTimer = 1e9;
+  run.cards.shield = 1;
+  run.shieldReadyAt = 0;
+  run.chests.push({ id: 900, x: run.lantern.x + 150, y: run.lantern.y, rarity: 'epic', openedAt: -1 });
+  run.essences.push({ id: 901, x: run.lantern.x + 120, y: run.lantern.y + 80 });
+  const owl = makeEnemy(run, 'owl', run.lantern.x + 200, run.lantern.y);
+  owl.mode = 'telegraph';
+  owl.actAt = 0;
+  owl.age = 5;
+  run.enemies.push(owl);
+  await renderRun(run);
+  expect(screen.getByTestId('chest-epic')).toBeTruthy();
+  expect(screen.getByTestId('light-essence')).toBeTruthy();
+  expect(screen.getByTestId('shield')).toBeTruthy();
+  expect(screen.getByTestId('owl-warning')).toBeTruthy();
+  expect(screen.getByTestId('flame-red')).toBeTruthy();
+});
+
+it('turns music off from the pause menu', async () => {
+  const onSettings = jest.fn();
+  await render(
+    <SafeAreaProvider initialMetrics={metrics}>
+      <RunScreen initialRun={newRun(1)} settings={{ music: true, sfx: true }} onSettings={onSettings} />
+    </SafeAreaProvider>,
+  );
+  await fireEvent.press(screen.getByLabelText('Pause'));
+  await fireEvent.press(screen.getByLabelText('Music: On'));
+  expect(onSettings).toHaveBeenCalledWith({ music: false, sfx: true });
 });
