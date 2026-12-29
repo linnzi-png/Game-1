@@ -20,6 +20,7 @@ Phase 2 adds four more shadows (Dark Moth, Gloom Blob, Smother Shade and the Hol
 - `src/screens/RunScreen.tsx`: draws the run and handles touch.
 - `src/game/sprites.ts`: which art file is used where.
 - `assets/lantern/`: Linnzi's art packs, shrunk to game size by `tools/prepare_lantern_art.py` (first pack) and `tools/prepare_phase2_art.py` (Red Flame remake and the Phase 2 enemies, effects and card icons).
+- `assets/ui/`: Linnzi's Phase 3 interface art (health bar, ember counter, card frames, buttons, enemy and boss bars, banners, results panels), copied as-is from her 2x PNGs. Sizes come from her manifest, in `UI_SIZE` in `src/game/sprites.ts`.
 - `assets/characters/`: Fuzzy Sprite cut from the character board by `tools/cut_sprites.py` (to be replaced by the remake).
 
 ## Checks

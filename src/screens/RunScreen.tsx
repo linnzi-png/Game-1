@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { Image, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, type ImageSourcePropType, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   BURST_SECONDS,
   CARD_INFO,
   ENEMIES,
+  LONG_NIGHT_AT,
+  OWL_AT,
   type RunState,
   RUN_LENGTH,
   bossOnField,
@@ -15,7 +17,7 @@ import {
   step,
   swapLead,
 } from '../game/sim';
-import { ART, BURST_ART, CARD_ART, ENEMY_ART, ICE_ART, RED_FLAME_FRAMES } from '../game/sprites';
+import { ART, BURST_ART, CARD_ART, ENEMY_ART, ICE_ART, RED_FLAME_FRAMES, UI, UI_SIZE } from '../game/sprites';
 
 const TICK = 1 / 60;
 const TILE = 256;
@@ -24,6 +26,43 @@ const enemyBox = (radius: number) => Math.round(radius * 2.2);
 /** Burst art size, by kind. Steam covers the blast's reach. */
 const BURST_BOX = { fire: 40, ice: 52, steam: 150 } as const;
 const RED_FPS = 8;
+const NOTICE_SECONDS = 3;
+const ENEMY_BAR_W = 56;
+
+type Rect = readonly [number, number, number, number];
+
+/** A frame image with a fill strip clipped to `fraction`, all scaled to `width`. */
+function Meter(props: { frame: ImageSourcePropType; fill: ImageSourcePropType; size: { w: number; h: number; fill: Rect }; width: number; fraction: number; children?: React.ReactNode; testID?: string }) {
+  const k = props.width / props.size.w;
+  const [fx, fy, fw, fh] = props.size.fill.map((n) => n * k);
+  const f = Math.max(0, Math.min(1, props.fraction));
+  return (
+    <View testID={props.testID} style={{ width: props.width, height: props.size.h * k }}>
+      <Image source={props.frame} style={styles.fill} />
+      <View style={{ position: 'absolute', left: fx, top: fy, width: fw * f, height: fh, overflow: 'hidden' }}>
+        <Image source={props.fill} style={{ width: fw, height: fh }} />
+      </View>
+      {props.children && <View style={{ position: 'absolute', left: fx, top: 0, width: fw, height: props.size.h * k, justifyContent: 'center' }}>{props.children}</View>}
+    </View>
+  );
+}
+
+/** One of Linnzi's wide buttons with a text label. */
+function ArtButton({ label, onPress, width = 200 }: { label: string; onPress: () => void; width?: number }) {
+  const h = (width * UI_SIZE.button.h) / UI_SIZE.button.w;
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={{ width, height: h, alignSelf: 'center' }}>
+      {({ pressed }) => (
+        <>
+          <Image source={pressed ? UI.buttonPressed : UI.button} style={styles.fill} />
+          <View style={[styles.fill, styles.center]}>
+            <Text style={styles.buttonText}>{label}</Text>
+          </View>
+        </>
+      )}
+    </Pressable>
+  );
+}
 
 function clock(seconds: number) {
   const s = Math.max(0, Math.ceil(seconds));
@@ -37,6 +76,7 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const [size, setSize] = useState({ w: 390, h: 844 });
   const blueSince = useRef<number | null>(null);
+  const paused = useRef(false);
 
   // Game loop: fixed 1/60 s steps, drawn once per animation frame.
   useEffect(() => {
@@ -44,7 +84,8 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
     let last: number | null = null;
     let carry = 0;
     const frame = (now: number) => {
-      if (last !== null) {
+      if (paused.current) carry = 0;
+      else if (last !== null) {
         carry = Math.min(carry + (now - last) / 1000, 0.25);
         while (carry >= TICK) {
           step(run.current, TICK, move.current);
@@ -96,18 +137,41 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
   const night = s.enemies.some((e) => e.kind === 'longNight' && e.hp > 0);
   const redFrame = RED_FLAME_FRAMES[Math.floor(s.time * RED_FPS) % RED_FLAME_FRAMES.length];
 
-  let hint: string | null = null;
+  let notice: { kind: 'warning' | 'reward' | 'tutorial'; text: string } | null = null;
   if (s.status === 'playing') {
-    if (s.time < 6) hint = 'Drag anywhere to move the lantern';
-    else if (blueSince.current !== null && s.time - blueSince.current < 6) hint = 'Tap Fuzzy Sprite to swap which flame leads';
+    if (s.time >= OWL_AT && s.time < OWL_AT + NOTICE_SECONDS) notice = { kind: 'warning', text: 'The Hollow Owl is coming!' };
+    else if (s.time >= LONG_NIGHT_AT && s.time < LONG_NIGHT_AT + NOTICE_SECONDS) notice = { kind: 'warning', text: 'The Long Night falls!' };
+    else if (s.revivedAt >= 0 && s.time - s.revivedAt < NOTICE_SECONDS) notice = { kind: 'reward', text: 'Revive! The lantern relit.' };
+    else if (s.time < 6) notice = { kind: 'tutorial', text: 'Drag anywhere to move the lantern' };
+    else if (blueSince.current !== null && s.time - blueSince.current < 6) notice = { kind: 'tutorial', text: 'Tap Fuzzy Sprite to swap which flame leads' };
   }
 
   function restart() {
     run.current = newRun();
     blueSince.current = null;
+    paused.current = false;
     move.current = { x: 0, y: 0 };
     redraw();
   }
+
+  function setPaused(p: boolean) {
+    paused.current = p;
+    redraw();
+  }
+
+  // Sizes for the HUD and panels, from the screen width.
+  const hudW = size.w - 32;
+  const pauseSize = 44;
+  const emberW = Math.min(110, hudW * 0.3);
+  const healthW = hudW - emberW - pauseSize - 16;
+  const healthFill = light > 0.6 ? UI.healthFill.gold : light > 0.25 ? UI.healthFill.red : UI.healthFill.pink;
+  const cardW = Math.min(130, (hudW - 16) / 3);
+  const cardK = cardW / UI_SIZE.card.w;
+  const noticeW = Math.min(hudW, 360);
+  const noticeK = noticeW / UI_SIZE.notice.w;
+  const panelW = Math.min(hudW, 380);
+  const panelK = panelW / UI_SIZE.results.w;
+  const scaled = (r: readonly number[], k: number) => ({ position: 'absolute' as const, left: r[0] * k, top: r[1] * k, width: r[2] * k, height: r[3] * k });
 
   return (
     <View
@@ -142,6 +206,11 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
           >
             <Image source={e.hitFlash > 0 ? art.hit : art.idle} style={styles.fill} resizeMode="contain" />
             {e.frozen > 0 && <Image testID="frozen" source={ICE_ART} style={[styles.fill, styles.frozen]} resizeMode="contain" />}
+            {!ENEMIES[e.kind].boss && e.hp < e.maxHp && (
+              <View style={{ position: 'absolute', top: box, left: (box - ENEMY_BAR_W) / 2 }}>
+                <Meter frame={UI.enemyBar.standard.frame} fill={UI.enemyBar.standard.fill} size={UI_SIZE.enemyBar.standard} width={ENEMY_BAR_W} fraction={e.hp / e.maxHp} />
+              </View>
+            )}
           </View>
         );
       })}
@@ -181,68 +250,120 @@ export function RunScreen({ initialRun }: { initialRun?: RunState }) {
 
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: `rgba(4,2,20,${(0.55 * (1 - light) + (night ? 0.25 : 0)).toFixed(3)})` }]} />
 
-      <View pointerEvents="none" style={[styles.hud, { paddingTop: insets.top + 8 }]}>
-        <Text style={styles.timer}>{clock(RUN_LENGTH - s.time)} until dawn</Text>
-        <View style={styles.barRow}>
-          <Text style={styles.barLabel}>Light</Text>
-          <View style={styles.bar}>
-            <View style={[styles.lightFill, { width: `${light * 100}%` }]} />
-          </View>
-        </View>
-        <View style={styles.barRow}>
-          <Text style={styles.barLabel}>Lv {s.level}</Text>
-          <View style={styles.bar}>
-            <View style={[styles.emberFill, { width: `${Math.min(1, s.xp / s.xpToNext) * 100}%` }]} />
-          </View>
-        </View>
-        {boss && (
-          <View style={styles.bossBox}>
-            <Text style={styles.bossName}>{ENEMIES[boss.kind].name}</Text>
-            <View style={styles.bar}>
-              <View style={[styles.bossFill, { width: `${Math.max(0, boss.hp / boss.maxHp) * 100}%` }]} />
+      <View pointerEvents="box-none" style={[styles.hud, { paddingTop: insets.top + 8 }]}>
+        <View pointerEvents="box-none" style={styles.topRow}>
+          <Meter testID="light-bar" frame={UI.healthFrame} fill={healthFill} size={UI_SIZE.health} width={healthW} fraction={light}>
+            <Text style={styles.meterText}>
+              {Math.ceil(s.lantern.light)} / {s.lantern.maxLight}
+            </Text>
+          </Meter>
+          <View style={{ width: emberW, height: (emberW * UI_SIZE.emberCounter.h) / UI_SIZE.emberCounter.w }}>
+            <Image source={UI.emberCounter} style={styles.fill} />
+            <View style={[scaled(UI_SIZE.emberCounter.text, emberW / UI_SIZE.emberCounter.w), styles.center]}>
+              <Text testID="ember-count" style={styles.counterText}>
+                {s.embersCollected}
+              </Text>
             </View>
           </View>
-        )}
-        {hint && <Text style={styles.hint}>{hint}</Text>}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Pause"
+            onPress={() => s.status === 'playing' && setPaused(true)}
+            hitSlop={8}
+            style={{ width: pauseSize, height: pauseSize }}
+          >
+            {({ pressed }) => (
+              <>
+                <Image source={pressed ? UI.roundPressed : UI.round} style={styles.fill} />
+                <Image source={UI.iconPause} style={[styles.fill, { transform: [{ scale: 0.55 }] }]} />
+              </>
+            )}
+          </Pressable>
+        </View>
+        <View pointerEvents="none" style={styles.subRow}>
+          <Text style={styles.timer}>{clock(RUN_LENGTH - s.time)} until dawn</Text>
+          <View style={styles.barRow}>
+            <Text style={styles.barLabel}>Lv {s.level}</Text>
+            <View style={styles.bar}>
+              <View style={[styles.emberFill, { width: `${Math.min(1, s.xp / s.xpToNext) * 100}%` }]} />
+            </View>
+          </View>
+          {boss && (
+            <View style={styles.bossBox}>
+              <Text style={styles.bossName}>{ENEMIES[boss.kind].name}</Text>
+              {boss.kind === 'longNight' ? (
+                <Meter testID="boss-bar" frame={UI.enemyBar.boss.frame} fill={UI.enemyBar.boss.fill} size={UI_SIZE.enemyBar.boss} width={Math.min(hudW, 330)} fraction={boss.hp / boss.maxHp} />
+              ) : (
+                <Meter testID="boss-bar" frame={UI.enemyBar.miniBoss.frame} fill={UI.enemyBar.miniBoss.fill} size={UI_SIZE.enemyBar.miniBoss} width={Math.min(hudW, 280)} fraction={boss.hp / boss.maxHp} />
+              )}
+            </View>
+          )}
+          {notice && (
+            <View testID={`notice-${notice.kind}`} style={{ width: noticeW, height: UI_SIZE.notice.h * noticeK, alignSelf: 'center', marginTop: 8 }}>
+              <Image source={UI.notice[notice.kind]} style={styles.fill} />
+              <View style={[scaled(UI_SIZE.notice.text, noticeK), styles.center]}>
+                <Text style={styles.noticeText}>{notice.text}</Text>
+              </View>
+            </View>
+          )}
+        </View>
       </View>
 
       {s.status === 'choosing' && (
         <View style={styles.overlay}>
           <Text style={styles.overlayTitle}>Level up!</Text>
           <Text style={styles.overlaySub}>Pick one</Text>
-          {s.choices.map((c) => (
-            <Pressable
-              key={c}
-              accessibilityRole="button"
-              accessibilityLabel={CARD_INFO[c].title}
-              style={styles.card}
-              onPress={() => {
-                chooseCard(s, c);
-                redraw();
-              }}
-            >
-              <Image source={CARD_ART[c]} style={styles.cardArt} resizeMode="contain" />
-              <View style={styles.cardText}>
-                <Text style={styles.cardTitle}>
-                  {CARD_INFO[c].title}
-                  {s.cards[c] > 0 ? `  ·  Lv ${s.cards[c] + 1}` : ''}
-                </Text>
-                <Text style={styles.cardBody}>{CARD_INFO[c].text}</Text>
-              </View>
-            </Pressable>
-          ))}
+          <View style={styles.cardRow}>
+            {s.choices.map((c) => (
+              <Pressable
+                key={c}
+                accessibilityRole="button"
+                accessibilityLabel={CARD_INFO[c].title}
+                accessibilityHint={CARD_INFO[c].text}
+                style={({ pressed }) => [{ width: cardW, height: UI_SIZE.card.h * cardK }, pressed && styles.cardPressed]}
+                onPress={() => {
+                  chooseCard(s, c);
+                  redraw();
+                }}
+              >
+                <Image source={UI.card[CARD_INFO[c].rarity]} style={styles.fill} />
+                <Image source={CARD_ART[c]} style={[scaled(UI_SIZE.card.icon, cardK), { transform: [{ scale: 0.8 }] }]} resizeMode="contain" />
+                <View style={[scaled(UI_SIZE.card.text, cardK), styles.center, { paddingHorizontal: 4 }]}>
+                  <Text style={styles.cardTitle} numberOfLines={1} adjustsFontSizeToFit>
+                    {CARD_INFO[c].title}
+                  </Text>
+                  <Text style={styles.cardBody} numberOfLines={2}>
+                    {CARD_INFO[c].short}
+                  </Text>
+                  {s.cards[c] > 0 && <Text style={styles.cardLevel}>Lv {s.cards[c] + 1}</Text>}
+                </View>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      )}
+
+      {paused.current && s.status === 'playing' && (
+        <View style={styles.overlay}>
+          <Text style={styles.overlayTitle}>Paused</Text>
+          <ArtButton label="Resume" onPress={() => setPaused(false)} />
+          <ArtButton label="Restart" onPress={restart} />
         </View>
       )}
 
       {(s.status === 'lost' || s.status === 'won') && (
-        <View style={styles.overlay}>
-          <Text style={styles.overlayTitle}>{s.status === 'won' ? 'Dawn! You made it.' : 'The lantern went out'}</Text>
-          <Text style={styles.overlaySub}>
-            Survived {clock(s.time)} · {s.kills} shadows · level {s.level}
-          </Text>
-          <Pressable accessibilityRole="button" style={styles.again} onPress={restart}>
-            <Text style={styles.againText}>Play again</Text>
-          </Pressable>
+        <View style={[styles.overlay, styles.center]}>
+          <View style={{ width: panelW, height: UI_SIZE.results.h * panelK }}>
+            <Image source={s.status === 'won' ? UI.resultsVictory : UI.resultsDefeat} style={styles.fill} />
+            <View style={[scaled(UI_SIZE.results.content, panelK), styles.center, { gap: 10 }]}>
+              <Text style={[styles.overlayTitle, { fontSize: 24 }]}>{s.status === 'won' ? 'Dawn! You made it.' : 'The lantern went out'}</Text>
+              <Text style={styles.overlaySub}>
+                Survived {clock(s.time)} · {s.kills} shadows · level {s.level}
+              </Text>
+              <Text style={styles.overlaySub}>{s.embersCollected} embers collected</Text>
+              <ArtButton label="Play again" onPress={restart} width={Math.min(200, panelW * 0.6)} />
+            </View>
+          </View>
         </View>
       )}
     </View>
@@ -264,25 +385,27 @@ const styles = StyleSheet.create({
   leadFlame: { position: 'absolute', width: 48, height: 56 },
   fuzzy: { position: 'absolute', width: 48, height: 46 },
   fuzzyImg: { width: 48, height: 46, resizeMode: 'contain' },
+  center: { alignItems: 'center', justifyContent: 'center' },
   hud: { position: 'absolute', left: 16, right: 16, top: 0, gap: 6 },
+  topRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  subRow: { gap: 6 },
+  meterText: { color: '#ffffff', fontWeight: '800', fontSize: 13, textAlign: 'center', textShadowColor: '#000', textShadowRadius: 3 },
+  counterText: { color: '#ffe3a8', fontWeight: '800', fontSize: 16 },
+  noticeText: { color: '#ffffff', fontWeight: '700', fontSize: 14, textAlign: 'center' },
+  buttonText: { color: '#ffe3a8', fontSize: 18, fontWeight: '800' },
   timer: { color: '#ffe3a8', fontSize: 22, fontWeight: '800', textAlign: 'center' },
   barRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   barLabel: { color: '#ffffff', width: 44, fontWeight: '700' },
   bar: { flex: 1, height: 10, borderRadius: 5, backgroundColor: 'rgba(255,255,255,0.15)', overflow: 'hidden' },
-  lightFill: { height: '100%', backgroundColor: '#ffc24a' },
   emberFill: { height: '100%', backgroundColor: '#ff6a00' },
-  bossBox: { marginTop: 6, gap: 4 },
+  bossBox: { marginTop: 6, gap: 4, alignItems: 'center' },
   bossName: { color: '#e9d8ff', fontWeight: '800', textAlign: 'center' },
-  bossFill: { height: '100%', backgroundColor: '#9b5cff' },
-  hint: { color: '#ffffff', textAlign: 'center', marginTop: 10, fontSize: 16, fontWeight: '600' },
   overlay: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(8,4,28,0.86)', justifyContent: 'center', padding: 24, gap: 12 },
   overlayTitle: { color: '#ffe3a8', fontSize: 30, fontWeight: '800', textAlign: 'center' },
   overlaySub: { color: '#ffffff', fontSize: 16, textAlign: 'center', marginBottom: 8 },
-  card: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14, borderRadius: 16, backgroundColor: '#2a1b5c', borderWidth: 2, borderColor: '#7a5cff' },
-  cardArt: { width: 52, height: 52 },
-  cardText: { flex: 1, gap: 2 },
-  cardTitle: { color: '#ffffff', fontSize: 18, fontWeight: '800' },
-  cardBody: { color: '#d9d0ff', fontSize: 14 },
-  again: { alignSelf: 'center', marginTop: 8, paddingHorizontal: 28, paddingVertical: 14, borderRadius: 24, backgroundColor: '#ff6a00' },
-  againText: { color: '#ffffff', fontSize: 18, fontWeight: '800' },
+  cardRow: { flexDirection: 'row', justifyContent: 'center', gap: 8 },
+  cardPressed: { transform: [{ scale: 0.96 }] },
+  cardTitle: { color: '#ffffff', fontSize: 13, fontWeight: '800', textAlign: 'center' },
+  cardBody: { color: '#d9d0ff', fontSize: 11, textAlign: 'center' },
+  cardLevel: { color: '#ffe3a8', fontSize: 11, fontWeight: '800' },
 });

@@ -67,3 +67,49 @@ it('draws ice over a frozen shadow', async () => {
   expect(screen.getByTestId('frozen')).toBeTruthy();
   expect(screen.queryByText('Hollow Owl')).toBeNull();
 });
+
+it('shows light as numbers and the ember count', async () => {
+  const run = newRun(1);
+  run.status = 'choosing';
+  run.choices = ['blueFlame'];
+  run.lantern.light = 48;
+  run.embersCollected = 248;
+  await renderRun(run);
+  expect(screen.getByText('48 / 100')).toBeTruthy();
+  expect(screen.getByTestId('ember-count').props.children).toBe(248);
+});
+
+it('shows the short card line, with the full text as the hint', async () => {
+  const run = newRun(1);
+  run.status = 'choosing';
+  run.choices = ['combo', 'revive'];
+  await renderRun(run);
+  expect(screen.getByText('Fire + ice = steam')).toBeTruthy();
+  expect(screen.getByLabelText('Revive').props.accessibilityHint).toMatch(/relights at half light/);
+});
+
+it('pauses the run and resumes it', async () => {
+  const run = await renderRun();
+  await fireEvent.press(screen.getByLabelText('Pause'));
+  expect(screen.getByText('Paused')).toBeTruthy();
+  await fireEvent.press(screen.getByLabelText('Resume'));
+  expect(screen.queryByText('Paused')).toBeNull();
+  expect(run.status).toBe('playing');
+});
+
+it('shows the warning banner during the owl arrival', async () => {
+  const run = newRun(1);
+  run.time = 75.5;
+  run.owlArrived = true;
+  await renderRun(run);
+  expect(screen.getByText('The Hollow Owl is coming!')).toBeTruthy();
+});
+
+it('shows a reward banner just after Revive', async () => {
+  const run = newRun(1);
+  run.time = 30;
+  run.revived = true;
+  run.revivedAt = 29;
+  await renderRun(run);
+  expect(screen.getByText('Revive! The lantern relit.')).toBeTruthy();
+});

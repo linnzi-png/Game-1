@@ -235,3 +235,22 @@ it('a boss drops a pile of embers', () => {
   expect(s.embers).toHaveLength(ENEMIES.owl.embers);
   expect(bossOnField(s)).toBeNull();
 });
+
+it('counts every ember collected, across level-ups', () => {
+  const s = quietRun();
+  flamesAway(s);
+  for (let i = 0; i < 5; i++) s.embers.push({ id: s.nextId++, x: 5, y: 0 });
+  step(s, 0.001);
+  expect(s.embersCollected).toBe(5);
+});
+
+it('records when Revive relit the lantern', () => {
+  const s = quietRun();
+  flamesAway(s);
+  s.cards.revive = 1;
+  s.time = 40;
+  s.lantern.light = 1;
+  enemyAt(s, 'wisp', 10, 0);
+  step(s, 0.01);
+  expect(s.revivedAt).toBeCloseTo(40.01);
+});

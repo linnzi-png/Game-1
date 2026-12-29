@@ -57,3 +57,52 @@ export const CARD_ART: Record<CardId, ImageSourcePropType> = {
   brighterLantern: require('../../assets/lantern/card-bigger-light.png'),
   revive: require('../../assets/lantern/card-revive.png'),
 };
+
+/** Linnzi's Phase 3 interface art (2x PNGs; logical sizes from her manifest). */
+export const UI = {
+  healthFrame: require('../../assets/ui/lantern-health-frame.png'),
+  healthFill: {
+    gold: require('../../assets/ui/lantern-health-fill-gold.png'),
+    red: require('../../assets/ui/lantern-health-fill-red.png'),
+    pink: require('../../assets/ui/lantern-health-fill-pink.png'),
+  },
+  emberCounter: require('../../assets/ui/ember-counter.png'),
+  card: {
+    common: require('../../assets/ui/upgrade-card-common.png'),
+    rare: require('../../assets/ui/upgrade-card-rare.png'),
+    epic: require('../../assets/ui/upgrade-card-epic.png'),
+    legendary: require('../../assets/ui/upgrade-card-legendary.png'),
+  },
+  button: require('../../assets/ui/button-normal.png'),
+  buttonPressed: require('../../assets/ui/button-pressed.png'),
+  round: require('../../assets/ui/round-normal.png'),
+  roundPressed: require('../../assets/ui/round-pressed.png'),
+  iconPause: require('../../assets/ui/icon-pause.png'),
+  enemyBar: {
+    standard: { frame: require('../../assets/ui/enemy-standard-frame.png'), fill: require('../../assets/ui/enemy-standard-fill.png') },
+    miniBoss: { frame: require('../../assets/ui/enemy-mini-boss-frame.png'), fill: require('../../assets/ui/enemy-mini-boss-fill.png') },
+    boss: { frame: require('../../assets/ui/enemy-boss-frame.png'), fill: require('../../assets/ui/enemy-boss-fill.png') },
+  },
+  notice: {
+    warning: require('../../assets/ui/notification-warning.png'),
+    tutorial: require('../../assets/ui/notification-tutorial.png'),
+    reward: require('../../assets/ui/notification-reward.png'),
+  },
+  resultsVictory: require('../../assets/ui/results-victory.png'),
+  resultsDefeat: require('../../assets/ui/results-defeat.png'),
+} as const;
+
+/** Logical (1x) sizes and inner areas, from Linnzi's manifest.json: [x, y, width, height]. */
+export const UI_SIZE = {
+  health: { w: 620, h: 100, fill: [86, 33, 502, 34] },
+  emberCounter: { w: 320, h: 96, text: [88, 0, 202, 96] },
+  card: { w: 320, h: 456, icon: [30, 42, 260, 226], text: [30, 286, 260, 137] },
+  button: { w: 312, h: 104 },
+  enemyBar: {
+    standard: { w: 240, h: 36, fill: [12, 12, 216, 12] },
+    miniBoss: { w: 420, h: 56, fill: [58, 18, 350, 20] },
+    boss: { w: 620, h: 80, fill: [82, 18, 526, 44] },
+  },
+  notice: { w: 512, h: 128, text: [118, 24, 371, 80] },
+  results: { w: 760, h: 780, content: [64, 128, 632, 532] },
+} as const;

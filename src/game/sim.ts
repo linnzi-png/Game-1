@@ -100,6 +100,10 @@ export interface RunState {
   nightArrived: boolean;
   /** The Revive card has been used up. */
   revived: boolean;
+  /** Run time when Revive relit the lantern (-1 if it hasn't). */
+  revivedAt: number;
+  /** Embers collected this run (the HUD counter). */
+  embersCollected: number;
   nextId: number;
   seed: number;
 }
@@ -133,14 +137,17 @@ export const OWL_SWOOP_EVERY = 6;
 export const OWL_CALL_EVERY = 8;
 export const LONG_NIGHT_SPAWN_EVERY = 3;
 
-export const CARD_INFO: Record<CardId, { title: string; text: string }> = {
-  blueFlame: { title: 'Blue Flame', text: 'Blue Flame joins the fight. Her touch slows shadows, and a second touch freezes them.' },
-  biggerFlames: { title: 'Fire Power', text: 'Red Flame hits harder and burns longer.' },
-  deepFreeze: { title: 'Freeze Power', text: "Blue Flame's slow bites harder and her freeze lasts longer." },
-  combo: { title: 'Combo', text: 'Red Flame hitting a frozen shadow sets off a Steam Blast that hurts everything nearby.' },
-  emberMagnet: { title: 'Ember Pull', text: 'Fuzzy Sprite pulls in embers from further away.' },
-  brighterLantern: { title: 'Bigger Light', text: 'More light, and the lantern heals a little.' },
-  revive: { title: 'Revive', text: 'Once per run, the lantern relights at half light instead of going out.' },
+export type Rarity = 'common' | 'rare' | 'epic' | 'legendary';
+
+/** title and a short line for the card face; text is the full explanation (read out by screen readers). */
+export const CARD_INFO: Record<CardId, { title: string; short: string; text: string; rarity: Rarity }> = {
+  blueFlame: { title: 'Blue Flame', short: 'Slows, then freezes', text: 'Blue Flame joins the fight. Her touch slows shadows, and a second touch freezes them.', rarity: 'rare' },
+  biggerFlames: { title: 'Fire Power', short: 'Hotter, longer burn', text: 'Red Flame hits harder and burns longer.', rarity: 'common' },
+  deepFreeze: { title: 'Freeze Power', short: 'Stronger frost', text: "Blue Flame's slow bites harder and her freeze lasts longer.", rarity: 'rare' },
+  combo: { title: 'Combo', short: 'Fire + ice = steam', text: 'Red Flame hitting a frozen shadow sets off a Steam Blast that hurts everything nearby.', rarity: 'epic' },
+  emberMagnet: { title: 'Ember Pull', short: 'Collect from further', text: 'Fuzzy Sprite pulls in embers from further away.', rarity: 'common' },
+  brighterLantern: { title: 'Bigger Light', short: 'More light, small heal', text: 'More light, and the lantern heals a little.', rarity: 'legendary' },
+  revive: { title: 'Revive', short: 'Relight once', text: 'Once per run, the lantern relights at half light instead of going out.', rarity: 'legendary' },
 };
 /** Cards that only make sense once (the rest level up to MAX_CARD_LEVEL). */
 const ONE_TIME: CardId[] = ['blueFlame', 'revive'];
@@ -176,6 +183,8 @@ export function newRun(seed = Date.now()): RunState {
     owlArrived: false,
     nightArrived: false,
     revived: false,
+    revivedAt: -1,
+    embersCollected: 0,
     nextId: 1,
     seed,
   };
@@ -510,6 +519,7 @@ function steamBlast(s: RunState, x: number, y: number) {
 /** The Revive card: the lantern flares back to half light and blows nearby shadows away. */
 function relight(s: RunState) {
   s.revived = true;
+  s.revivedAt = s.time;
   s.lantern.light = s.lantern.maxLight * 0.5;
   for (const e of s.enemies) {
     if (!ENEMIES[e.kind].boss && Math.hypot(e.x - s.lantern.x, e.y - s.lantern.y) <= 180) e.hp = -Infinity;
@@ -548,6 +558,7 @@ function pullEmbers(s: RunState, dt: number) {
     const d = Math.hypot(dx, dy);
     if (d <= EMBER_COLLECT_RADIUS) {
       s.xp += 1;
+      s.embersCollected += 1;
       continue;
     }
     if (d <= reach) {
