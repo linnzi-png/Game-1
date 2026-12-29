@@ -182,6 +182,8 @@ export interface RunState {
   flameHitAt: Record<FlameKind, number>;
   hurtAt: number;
   healedAt: number;
+  /** Run time the player last swapped the lead flame (-1 if never). */
+  swappedAt: number;
   sounds: SoundId[];
   tally: Tally;
   xp: number;
@@ -349,6 +351,7 @@ export function newRun(seed = Date.now()): RunState {
     flameHitAt: { red: -1, blue: -1 },
     hurtAt: -1,
     healedAt: -1,
+    swappedAt: -1,
     sounds: [],
     tally: { freezes: 0, steamBlasts: 0, owlsBeaten: 0, longNightBeaten: 0, chestsOpened: 0 },
     xp: 0,
@@ -487,6 +490,7 @@ export function swapLead(s: RunState): boolean {
   if (s.status !== 'playing' || s.flames.length < 2 || s.swapCooldown > 0) return false;
   s.lead = s.lead === 'red' ? 'blue' : 'red';
   s.swapCooldown = SWAP_COOLDOWN;
+  s.swappedAt = s.time;
   return true;
 }
 

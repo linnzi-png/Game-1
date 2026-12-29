@@ -33,7 +33,7 @@ import {
   swapLead,
 } from '../game/sim';
 import { ART, BURST_ART, CARD_ART, CHEST_ART, CHEST_ASPECT, CHEST_GROUND, FX, ICE_ART, MILESTONE_ART, MILESTONE_SIZE, POWER_ART, UI, UI_SIZE, WORLD_ART } from '../game/sprites';
-import { defeatPose, enemyPose, flamePose, lanternPose, pickupPose } from '../game/clips';
+import { defeatPose, enemyPose, flamePose, fuzzyPose, lanternPose, pickupPose } from '../game/clips';
 import { Sprite } from './Sprite';
 import { Unlocks } from './Unlocks';
 import { audio } from '../game/audio';
@@ -59,6 +59,9 @@ const BURST_BOX: Record<keyof typeof BURST_SECONDS, number> = { fire: 40, ice: 5
 const STREAK = { w: 56, h: 28 };
 const STATUS_ICON = 22;
 const SHIELD_BOX = 140;
+/** Fuzzy Sprite's resting size, and how far above the lantern's centre it sits, in points. */
+const FUZZY_SIZE = 64;
+const FUZZY_Y = 88;
 const WARNING_BOX = 170;
 const ORB_BOX = 24;
 const ORB_PERIOD = 0.8;
@@ -174,6 +177,11 @@ export function RunScreen({ initialRun, onFinish, onHome, settings, onSettings }
   const blueSince = useRef<number | null>(null);
   const paused = useRef(false);
   const [unlocked, setUnlocked] = useState<AchievementId[]>([]);
+  // Real time (ms) from the animation loop, and when the run last changed state, for Fuzzy Sprite's clips
+  // that play while the run's own clock is stopped (a level-up choice, the end of the run).
+  const wall = useRef(0);
+  const statusSince = useRef<{ run: RunState | null; status: RunState['status']; at: number }>({ run: null, status: 'playing', at: 0 });
+  const facingLeft = useRef(false);
 
   // Game loop: fixed 1/60 s steps, drawn once per animation frame.
   useEffect(() => {
@@ -193,6 +201,7 @@ export function RunScreen({ initialRun, onFinish, onHome, settings, onSettings }
       if (r.sounds.length > 0) audio.play(r.sounds.splice(0), now / 1000);
       audio.music(r.status === 'lost' || r.status === 'won' ? null : musicFor(r));
       last = now;
+      wall.current = now;
       redraw();
       raf = requestAnimationFrame(frame);
     };
@@ -265,8 +274,10 @@ export function RunScreen({ initialRun, onFinish, onHome, settings, onSettings }
   const poolW = (280 + 420 * light) * (biome.id === 'longNight' ? 0.75 : 1);
 
   const lanternArt = light > 0.6 ? ART.lanternHealthy : light > 0.25 ? ART.lanternDamaged : ART.lanternCritical;
-  const fuzzyArt =
-    s.status === 'lost' ? ART.fuzzySad : s.status === 'won' || s.status === 'choosing' ? ART.fuzzyHappy : light < 0.35 ? ART.fuzzyWorried : ART.fuzzy;
+  if (statusSince.current.run !== s || statusSince.current.status !== s.status) statusSince.current = { run: s, status: s.status, at: wall.current };
+  const moving = s.status === 'playing' && !paused.current && Math.hypot(move.current.x, move.current.y) > 0;
+  if (moving && Math.abs(move.current.x) > 4) facingLeft.current = move.current.x < 0;
+  const fuzzy = fuzzyPose(s, moving, wall.current - statusSince.current.at);
   const canSwap = s.flames.length > 1 && s.swapCooldown === 0;
   const boss = bossOnField(s);
   const night = s.enemies.some((e) => e.kind === 'longNight' && e.hp > 0);
@@ -468,9 +479,17 @@ export function RunScreen({ initialRun, onFinish, onHome, settings, onSettings }
         accessibilityLabel="Fuzzy Sprite: swap flames"
         onPress={() => swapLead(s) && redraw()}
         hitSlop={14}
-        style={[styles.fuzzy, { left: cx - 24, top: cy - 104, opacity: s.flames.length > 1 && !canSwap ? 0.6 : 1 }]}
+        style={[styles.fuzzy, { left: cx - FUZZY_SIZE / 2, top: cy - FUZZY_Y - FUZZY_SIZE / 2 }]}
       >
-        <Image source={fuzzyArt} style={styles.fuzzyImg} />
+        <Sprite
+          testID="fuzzy"
+          pose={fuzzy}
+          x={FUZZY_SIZE / 2}
+          y={FUZZY_SIZE / 2}
+          size={FUZZY_SIZE}
+          flip={fuzzy.clip === fuzzy.rig.clips.run && facingLeft.current}
+          opacity={s.flames.length > 1 && !canSwap ? 0.6 : 1}
+        />
       </Pressable>
 
       <View pointerEvents="none" style={[styles.layer, { transform: [{ translateX: sx }, { translateY: sy }] }]}>
@@ -640,11 +659,10 @@ const styles = StyleSheet.create({
   slowed: { opacity: 0.65 },
   burst: { position: 'absolute' },
   lantern: { position: 'absolute', width: 76, height: 116 },
-  fuzzy: { position: 'absolute', width: 48, height: 46 },
+  fuzzy: { position: 'absolute', width: FUZZY_SIZE, height: FUZZY_SIZE },
   powers: { position: 'absolute', left: 16, flexDirection: 'row', gap: 8 },
   power: { width: 44, height: 44, opacity: 0.95 },
   powerBoost: { transform: [{ scale: 1.18 }] },
-  fuzzyImg: { width: 48, height: 46, resizeMode: 'contain' },
   center: { alignItems: 'center', justifyContent: 'center' },
   hud: { position: 'absolute', left: 16, right: 16, top: 0, gap: 6 },
   topRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },

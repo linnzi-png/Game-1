@@ -11,11 +11,6 @@ export const ART = {
   ember: require('../../assets/world/ember.png'),
   lightEssence: require('../../assets/world/light-essence.png'),
   blueFlame: require('../../assets/lantern/blue-flame.png'),
-  // Fuzzy Sprite still comes from the character board until its remake arrives.
-  fuzzy: require('../../assets/characters/fuzzy-neutral.png'),
-  fuzzyHappy: require('../../assets/characters/fuzzy-happy.png'),
-  fuzzyWorried: require('../../assets/characters/fuzzy-worried.png'),
-  fuzzySad: require('../../assets/characters/fuzzy-sad.png'),
 } satisfies Record<string, ImageSourcePropType>;
 
 // Characters and enemies animate from the Phase 5 sprite sheets in anim.ts.
