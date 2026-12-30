@@ -11,6 +11,8 @@ import {
   type Point,
   pointAt,
   PULSE_COOLDOWN,
+  BOSS_PUSH_SHARE,
+  BOSSES,
   PULSE_PUSH,
   PULSE_RADIUS,
   PULSE_STUN,
@@ -188,7 +190,7 @@ export function pulse(s: TdState): boolean {
   s.pulseReadyAt = s.time + PULSE_COOLDOWN;
   for (const e of s.enemies) {
     if (Math.hypot(e.x - s.level.lantern.x, e.y - s.level.lantern.y) > PULSE_RADIUS) continue;
-    e.dist = Math.max(0, e.dist - PULSE_PUSH);
+    e.dist = Math.max(0, e.dist - PULSE_PUSH * (BOSSES.includes(e.kind) ? BOSS_PUSH_SHARE : 1));
     e.stunUntil = s.time + PULSE_STUN;
     place(s, e);
   }

@@ -111,7 +111,10 @@ export const FUZZY_REACH = 220;
 export const PULSE_RADIUS = 200;
 export const PULSE_PUSH = 120;
 export const PULSE_STUN = 1.5;
-export const PULSE_COOLDOWN = 30;
+export const PULSE_COOLDOWN = 25;
+/** Bosses resist the push: they move back only this share of it. The stun still lands in full. */
+export const BOSS_PUSH_SHARE = 0.25;
+export const BOSSES: readonly EnemyKind[] = ['owl', 'longNight'];
 
 /** Stars from the share of light left when the level is won. */
 export function starsFor(lightShare: number): 0 | 1 | 2 | 3 {

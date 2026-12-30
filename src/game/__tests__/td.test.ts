@@ -197,10 +197,41 @@ describe('waves, Fuzzy Sprite and stars', () => {
     expect(s.time).toBeGreaterThanOrEqual(s.pulseReadyAt);
   });
 
+  test.each([
+    ['wisp', 120],
+    ['owl', 30],
+    ['longNight', 30],
+  ] as const)('Lantern Pulse moves a %s back %i and stuns it for 1.5 seconds', (kind, push) => {
+    const s = newLevel(woodland);
+    startWave(s);
+    play(s, 1);
+    const e = s.enemies[0];
+    e.kind = kind;
+    e.dist = pathLength(woodland.paths[0]) - 40;
+    step(s, 0);
+    const before = e.dist;
+    pulse(s);
+    expect(before - e.dist).toBeCloseTo(push);
+    expect(e.stunUntil - s.time).toBeCloseTo(1.5);
+  });
+
+  test('Lantern Pulse is ready again after 25 seconds and never heals', () => {
+    const s = newLevel(woodland);
+    s.light = 40;
+    pulse(s);
+    expect(s.light).toBe(40);
+    play(s, 24.9);
+    expect(pulse(s)).toBe(false);
+    play(s, 0.2);
+    expect(pulse(s)).toBe(true);
+  });
+
   test('stars come from the light left', () => {
     expect(starsFor(1)).toBe(3);
     expect(starsFor(0.9)).toBe(3);
-    expect(starsFor(0.6)).toBe(2);
+    expect(starsFor(0.89)).toBe(2);
+    expect(starsFor(0.5)).toBe(2);
+    expect(starsFor(0.49)).toBe(1);
     expect(starsFor(0.2)).toBe(1);
     expect(starsFor(0)).toBe(0);
     expect(LANTERN_LIGHT).toBe(100);
