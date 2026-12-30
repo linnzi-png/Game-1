@@ -24,12 +24,12 @@ export function frameAt(clip: Clip, ms: number, loop = clip.loop): number {
   return clip.ms.length - 1;
 }
 
-const pose = (rig: Rig, name: string, ms: number, loop?: boolean): Pose => {
+export const pose = (rig: Rig, name: string, ms: number, loop?: boolean): Pose => {
   const clip = rig.clips[name];
   return { rig, clip, frame: frameAt(clip, ms, loop) };
 };
 
-const within = (rig: Rig, name: string, since: number, now: number) =>
+export const within = (rig: Rig, name: string, since: number, now: number) =>
   since >= 0 && rig.clips[name] !== undefined && (now - since) * 1000 < clipMs(rig.clips[name]);
 
 /** Bloblings are small blobs, so they share the Gloom Blob's animations. */

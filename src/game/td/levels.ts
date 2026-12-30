@@ -109,9 +109,12 @@ export const LEVELS: LevelDef[] = [
       onPaths([0, 1, 2], [g('wisp', 10, 0.5)]),
       onPaths([0, 2], [g('blob', 4, 1.8), g('shade', 2, 2.5, 4)]),
       onPaths([0, 1, 2], [g('moth', 10, 0.4)]),
-      [g('owl', 1, 1, 0, 0), g('owl', 1, 1, 3, 1), g('owl', 1, 1, 6, 2)],
+      [g('owl', 1, 1, 0, 0), g('owl', 1, 1, 9, 1), g('owl', 1, 1, 18, 0)],
       onPaths([0, 1, 2], [g('blob', 4, 1.6), g('shade', 3, 2, 2), g('wisp', 8, 0.5, 4)]),
-      [g('longNight', 1, 1, 0, 2), g('moth', 12, 0.5, 4, 0), g('moth', 12, 0.5, 4, 1)],
+      [g('longNight', 1, 1, 0, 0), g('moth', 12, 0.5, 4, 1), g('moth', 8, 0.6, 14, 2)],
     ],
   },
 ];
+
+/** Levels open in order: each one once the level before it has been beaten. */
+export const levelOpen = (index: number, stars: Record<string, number>) => index === 0 || (stars[LEVELS[index - 1].id] ?? 0) > 0;

@@ -1,5 +1,5 @@
 import { LEVELS } from '../td/levels';
-import { ENEMIES, LANTERN_LIGHT, PULSE_COOLDOWN, type Point, pathLength, pointAt, SELL_REFUND, starsFor, TOWERS } from '../td/rules';
+import { ENEMIES, LANTERN_LIGHT, PULSE_COOLDOWN, type Point, pathLength, pointAt, SELL_REFUND, starsFor, type TowerKind, TOWERS } from '../td/rules';
 import { pathTiles, TILE } from '../td/tiles';
 import { build, newLevel, pulse, sell, sellValue, stars, startWave, steamUnlocked, step, type TdState, upgrade, upgradeCost } from '../td/td';
 
@@ -263,5 +263,31 @@ describe('waves, Fuzzy Sprite and stars', () => {
     expect(starsFor(0.2)).toBe(1);
     expect(starsFor(0)).toBe(0);
     expect(LANTERN_LIGHT).toBe(100);
+  });
+});
+
+describe('balance', () => {
+  /** A simple player: fills the spots in the order given, then upgrades the weakest tower, and pulses when enemies get close. */
+  function simplePlayer(level: (typeof LEVELS)[number], kinds: TowerKind[], order = level.spots.map((_, i) => i)) {
+    const s = newLevel(level);
+    const spend = () => {
+      for (;;) {
+        const n = s.towers.length;
+        if (n < level.spots.length ? !build(s, order[n], kinds[n % kinds.length]) : !upgrade(s, [...s.towers].sort((a, b) => a.level - b.level)[0].id)) return;
+      }
+    };
+    for (let t = 0; t < 60 * 900 && (s.phase === 'build' || s.phase === 'wave'); t++) {
+      if (t % 30 === 0) spend();
+      if (s.phase === 'build') startWave(s);
+      if (s.enemies.some((e) => Math.hypot(e.x - level.lantern.x, e.y - level.lantern.y) < 120)) pulse(s);
+      step(s, 1 / 60);
+    }
+    return s;
+  }
+
+  test.each(LEVELS.map((l) => [l.name, l] as const))('%s can be beaten without Steam Fusion by a simple player', (_, l) => {
+    // The Long Night's side entrance is close to the lantern, so its guard towers come first.
+    const order = l.id === 'longNight' ? [7, 5, 2, 3, 0, 1, 6, 4] : undefined;
+    expect(simplePlayer(l, ['red', 'red', 'blue'], order).phase).toBe('won');
   });
 });

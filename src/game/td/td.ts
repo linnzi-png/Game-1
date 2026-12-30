@@ -1,6 +1,7 @@
 // One tower defense level in play: waves along fixed paths, towers on build spots, embers, Fuzzy Sprite's Lantern
 // Pulse, and stars. Pure state and functions, so the rules can be tested without drawing anything.
 import type { EnemyKind } from '../sim';
+import type { Sfx } from '../soundPlan';
 import {
   BURN_SECONDS,
   ENEMIES,
@@ -44,6 +45,18 @@ export interface TdEnemy {
   burnUntil: number;
   /** Shades: run time of the next dimming throw. */
   nextThrowAt: number;
+  bornAt: number;
+  /** Run time of the last hit (-1 if none), for the flinch. */
+  hitAt: number;
+}
+
+/** A defeated enemy, kept briefly so the screen can play its fall. */
+export interface Fallen {
+  id: number;
+  kind: EnemyKind;
+  x: number;
+  y: number;
+  at: number;
 }
 
 export interface TdTower {
@@ -56,6 +69,8 @@ export interface TdTower {
   spent: number;
   readyAt: number;
   hits: number;
+  /** Run time of the last shot (-1 if none). */
+  firedAt: number;
 }
 
 export interface EmberPile {
@@ -91,6 +106,11 @@ export interface TdState {
   towers: TdTower[];
   piles: EmberPile[];
   shots: Shot[];
+  fallen: Fallen[];
+  /** Sound cues since the screen last played them. */
+  sounds: Sfx[];
+  /** Run time the lantern was last hurt (-1 if never). */
+  hurtAt: number;
   pulseReadyAt: number;
   /** Run time of the last Lantern Pulse (-1 if none). */
   pulseAt: number;
@@ -99,7 +119,8 @@ export interface TdState {
   nextId: number;
 }
 
-const SHOT_SECONDS = 0.25;
+export const SHOT_SECONDS = 0.25;
+export const FALLEN_SECONDS = 0.6;
 const lengths = new WeakMap<Point[], number>();
 const lengthOf = (p: Point[]) => {
   let l = lengths.get(p);
@@ -121,6 +142,9 @@ export function newLevel(level: LevelDef, opts: { steamUnlocked?: boolean } = {}
     towers: [],
     piles: [],
     shots: [],
+    fallen: [],
+    sounds: [],
+    hurtAt: -1,
     pulseReadyAt: 0,
     pulseAt: -1,
     steamUnlocked: opts.steamUnlocked ?? false,
@@ -139,6 +163,7 @@ export function startWave(s: TdState): boolean {
   s.phase = 'wave';
   s.waveStartedAt = s.time;
   s.spawned = s.level.waves[s.wave].map(() => 0);
+  s.sounds.push('waveStart');
   return true;
 }
 
@@ -153,7 +178,8 @@ export function build(s: TdState, spot: number, kind: TowerKind): TdTower | null
   if (!canBuild(s, spot, kind)) return null;
   const cost = TOWERS[kind].cost[0];
   s.embers -= cost;
-  const t: TdTower = { id: s.nextId++, spot, kind, level: 1, spent: cost, readyAt: s.time, hits: 0 };
+  const t: TdTower = { id: s.nextId++, spot, kind, level: 1, spent: cost, readyAt: s.time, hits: 0, firedAt: -1 };
+  s.sounds.push('towerPlaced');
   s.towers.push(t);
   return t;
 }
@@ -168,6 +194,7 @@ export function upgrade(s: TdState, towerId: number): boolean {
   s.embers -= cost;
   t.spent += cost;
   t.level += 1;
+  s.sounds.push('towerUpgraded');
   return true;
 }
 
@@ -178,6 +205,7 @@ export function sell(s: TdState, towerId: number): boolean {
   if (!t || !playing(s)) return false;
   s.embers += sellValue(t);
   s.towers = s.towers.filter((x) => x !== t);
+  s.sounds.push('towerSold');
   return true;
 }
 
@@ -188,6 +216,7 @@ export function pulse(s: TdState): boolean {
   if (!pulseReady(s)) return false;
   s.pulseAt = s.time;
   s.pulseReadyAt = s.time + PULSE_COOLDOWN;
+  s.sounds.push('shieldBlock');
   for (const e of s.enemies) {
     if (Math.hypot(e.x - s.level.lantern.x, e.y - s.level.lantern.y) > PULSE_RADIUS) continue;
     e.dist = Math.max(0, e.dist - PULSE_PUSH * (BOSSES.includes(e.kind) ? BOSS_PUSH_SHARE : 1));
@@ -207,7 +236,7 @@ function place(s: TdState, e: TdEnemy) {
 
 function spawn(s: TdState, kind: EnemyKind, path: number, dist = 0) {
   const hp = Math.round(ENEMIES[kind].hp * (1 + WAVE_HP_GROWTH * s.wave));
-  const e: TdEnemy = { id: s.nextId++, kind, hp, maxHp: hp, path, dist, x: 0, y: 0, slow: 1, slowUntil: -1, freezeUntil: -1, stunUntil: -1, burnDps: 0, burnUntil: -1, nextThrowAt: 0 };
+  const e: TdEnemy = { id: s.nextId++, kind, hp, maxHp: hp, path, dist, x: 0, y: 0, slow: 1, slowUntil: -1, freezeUntil: -1, stunUntil: -1, burnDps: 0, burnUntil: -1, nextThrowAt: 0, bornAt: s.time, hitAt: -1 };
   place(s, e);
   s.enemies.push(e);
 }
@@ -224,11 +253,19 @@ function damage(s: TdState, e: TdEnemy, amount: number) {
   e.hp -= amount;
   if (e.hp > 0) return;
   s.kills += 1;
+  s.fallen.push({ id: e.id, kind: e.kind, x: e.x, y: e.y, at: s.time });
+  s.sounds.push('enemyDefeat');
   dropEmbers(s, e);
   if (e.kind === 'blob') {
     spawn(s, 'blobling', e.path, Math.max(0, e.dist - 10));
     spawn(s, 'blobling', e.path, e.dist + 10);
   }
+}
+
+/** A tower's shot landing (burning does not make an enemy flinch). */
+function hit(s: TdState, e: TdEnemy, amount: number) {
+  e.hitAt = s.time;
+  damage(s, e, amount);
 }
 
 function speedOf(s: TdState, e: TdEnemy) {
@@ -248,10 +285,12 @@ function fire(s: TdState, t: TdTower) {
   if (!target) return;
   t.readyAt = s.time + st.every;
   t.hits += 1;
+  t.firedAt = s.time;
+  s.sounds.push(t.kind === 'red' ? 'fireCast' : t.kind === 'blue' ? 'iceCast' : 'fusionBlast');
   s.shots.push({ id: s.nextId++, kind: t.kind, from: at, to: { x: target.x, y: target.y }, at: s.time });
   if (t.kind === 'steam') {
     const c = { x: target.x, y: target.y };
-    for (const e of s.enemies) if (Math.hypot(e.x - c.x, e.y - c.y) <= (st.splash ?? 0)) damage(s, e, st.damage);
+    for (const e of s.enemies) if (Math.hypot(e.x - c.x, e.y - c.y) <= (st.splash ?? 0)) hit(s, e, st.damage);
     return;
   }
   if (t.kind === 'red') {
@@ -262,7 +301,7 @@ function fire(s: TdState, t: TdTower) {
     target.slowUntil = s.time + (st.slowFor ?? 0);
     if (st.freezeFor && t.hits % 3 === 0) target.freezeUntil = s.time + st.freezeFor;
   }
-  damage(s, target, st.damage);
+  hit(s, target, st.damage);
 }
 
 /** Advance the level by dt seconds. */
@@ -287,9 +326,13 @@ export function step(s: TdState, dt: number): void {
     place(s, e);
     if (e.kind === 'shade' && e.dist >= stop && s.time >= e.nextThrowAt) {
       s.light -= SHADE_DIM;
+      s.hurtAt = s.time;
+      s.sounds.push('lanternDamage');
       e.nextThrowAt = s.time + SHADE_EVERY;
     } else if (e.dist >= len) {
       s.light -= ENEMIES[e.kind].damage;
+      s.hurtAt = s.time;
+      s.sounds.push('lanternReached');
       e.hp = 0; // gone into the lantern: no embers
     }
     if (s.time < e.burnUntil) damage(s, e, e.burnDps * dt);
@@ -299,6 +342,7 @@ export function step(s: TdState, dt: number): void {
 
   s.enemies = s.enemies.filter((e) => e.hp > 0);
   s.shots = s.shots.filter((x) => s.time - x.at < SHOT_SECONDS);
+  s.fallen = s.fallen.filter((x) => s.time - x.at < FALLEN_SECONDS);
 
   if (s.light <= 0) {
     s.light = 0;
@@ -307,6 +351,7 @@ export function step(s: TdState, dt: number): void {
   }
   if (s.phase === 'wave' && s.enemies.length === 0 && s.level.waves[s.wave].every((grp, i) => s.spawned[i] >= grp.count)) {
     // Wave cleared: Fuzzy Sprite gathers the embers left on the field.
+    if (s.piles.length > 0) s.sounds.push('emberPickup');
     for (const p of s.piles) s.embers += p.amount;
     s.piles = [];
     if (s.wave === s.level.waves.length - 1) s.phase = 'won';

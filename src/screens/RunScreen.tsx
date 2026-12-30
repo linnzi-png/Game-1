@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { Image, type ImageSourcePropType, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   BURST_SECONDS,
@@ -39,7 +39,7 @@ import { Unlocks } from './Unlocks';
 import { audio } from '../game/audio';
 import { musicFor } from '../game/soundPlan';
 import type { AchievementId, Settings } from '../game/progress';
-import { ArtButton, clock } from './ui';
+import { ArtButton, clock, Meter } from './ui';
 import { type CellRange, cellsInView, DECAL_SIZE, PROP_SIZE, sceneryInCells } from '../game/scenery';
 
 const TICK = 1 / 60;
@@ -84,8 +84,6 @@ export function milestoneAt(t: number): { kind: 'incoming' | 'complete'; text: s
   return null;
 }
 const ENEMY_BAR_W = 56;
-
-type Rect = readonly [number, number, number, number];
 
 /** Ground decals (stepping stones, darkness pools) in world space. Redraws only when the visible cells change. */
 const Decals = memo(function Decals(range: CellRange) {
@@ -141,22 +139,6 @@ const Powers = memo(function Powers(p: { bottom: number; ice: boolean; combo: bo
     </View>
   );
 });
-
-/** A frame image with a fill strip clipped to `fraction`, all scaled to `width`. */
-function Meter(props: { frame: ImageSourcePropType; fill: ImageSourcePropType; size: { w: number; h: number; fill: Rect }; width: number; fraction: number; children?: React.ReactNode; testID?: string }) {
-  const k = props.width / props.size.w;
-  const [fx, fy, fw, fh] = props.size.fill.map((n) => n * k);
-  const f = Math.max(0, Math.min(1, props.fraction));
-  return (
-    <View testID={props.testID} style={{ width: props.width, height: props.size.h * k }}>
-      <Image source={props.frame} style={styles.fill} />
-      <View style={{ position: 'absolute', left: fx, top: fy, width: fw * f, height: fh, overflow: 'hidden' }}>
-        <Image source={props.fill} style={{ width: fw, height: fh }} />
-      </View>
-      {props.children && <View style={{ position: 'absolute', left: fx, top: 0, width: fw, height: props.size.h * k, justifyContent: 'center' }}>{props.children}</View>}
-    </View>
-  );
-}
 
 export interface RunScreenProps {
   initialRun?: RunState;

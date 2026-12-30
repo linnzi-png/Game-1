@@ -42,3 +42,29 @@ it('says so when the saved progress cannot be read', async () => {
   await render(<App />);
   expect(await screen.findByTestId('load-error')).toBeTruthy();
 });
+
+it('opens the levels from Play, with only the first one unlocked for a new player', async () => {
+  await render(<App />);
+  await fireEvent.press(await screen.findByLabelText('Play'));
+  expect(screen.getByLabelText('Enchanted Woodland, 0 of 3 stars')).toBeTruthy();
+  expect(screen.getByLabelText('Frozen Hollow, locked')).toBeTruthy();
+});
+
+it('still opens a save from before levels existed', async () => {
+  const { stars: _none, ...old } = newProfile();
+  await AsyncStorage.setItem('lastLantern.profile.v1', JSON.stringify({ ...old, stats: { ...old.stats, runs: 7 } }));
+  await render(<App />);
+  await fireEvent.press(await screen.findByLabelText('Play'));
+  expect(screen.getByLabelText('Frozen Hollow, locked')).toBeTruthy();
+});
+
+it('shows saved stars and unlocks the level after', async () => {
+  const p = newProfile();
+  p.stars.woodland = 2;
+  await AsyncStorage.setItem('lastLantern.profile.v1', JSON.stringify(p));
+  await render(<App />);
+  await fireEvent.press(await screen.findByLabelText('Play'));
+  expect(screen.getByLabelText('Enchanted Woodland, 2 of 3 stars')).toBeTruthy();
+  expect(screen.getByLabelText('Frozen Hollow, 0 of 3 stars')).toBeTruthy();
+  expect(screen.getByLabelText('Emberwood, locked')).toBeTruthy();
+});
