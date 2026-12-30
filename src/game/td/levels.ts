@@ -1,10 +1,10 @@
 // The first four levels, one per biome (Linnzi, 2026-12-29). Paths get longer and branch as the levels go on.
-// Map units: a 390 x 760 portrait map with the lantern near the bottom.
+// Every path runs through the middle of square map tiles (see tiles.ts), so Linnzi's path art lines up with where enemies walk.
+import { at, SIZE } from './tiles';
 import type { Group, LevelDef } from './rules';
 import type { EnemyKind } from '../sim';
 
-const SIZE = { w: 390, h: 760 };
-const LANTERN = { x: 195, y: 690 };
+const LANTERN = at(2, 8);
 
 const g = (kind: EnemyKind, count: number, gap: number, delay = 0, path = 0): Group => ({ kind, count, gap, delay, path });
 
@@ -20,25 +20,9 @@ export const LEVELS: LevelDef[] = [
     lantern: LANTERN,
     // One winding path from the top.
     paths: [
-      [
-        { x: 60, y: -20 },
-        { x: 60, y: 160 },
-        { x: 320, y: 160 },
-        { x: 320, y: 380 },
-        { x: 80, y: 380 },
-        { x: 80, y: 560 },
-        { x: 195, y: 560 },
-        LANTERN,
-      ],
+      [at(0, -1), at(0, 2), at(3, 2), at(3, 4), at(1, 4), at(1, 6), at(2, 6), LANTERN],
     ],
-    spots: [
-      { x: 190, y: 90 },
-      { x: 190, y: 250 },
-      { x: 250, y: 290 },
-      { x: 200, y: 470 },
-      { x: 300, y: 500 },
-      { x: 120, y: 280 },
-    ],
+    spots: [at(1, 1), at(2, 3), at(4, 3), at(0, 5), at(2, 5), at(3, 6)],
     startEmbers: 120,
     waves: [
       [g('wisp', 6, 1.2)],
@@ -59,30 +43,10 @@ export const LEVELS: LevelDef[] = [
     lantern: LANTERN,
     // Two entrances, left and right, that meet above the lantern.
     paths: [
-      [
-        { x: -20, y: 120 },
-        { x: 140, y: 120 },
-        { x: 140, y: 420 },
-        { x: 195, y: 520 },
-        LANTERN,
-      ],
-      [
-        { x: 410, y: 260 },
-        { x: 260, y: 260 },
-        { x: 260, y: 420 },
-        { x: 195, y: 520 },
-        LANTERN,
-      ],
+      [at(-1, 1), at(1, 1), at(1, 5), at(2, 5), LANTERN],
+      [at(5, 3), at(3, 3), at(3, 5), at(2, 5), LANTERN],
     ],
-    spots: [
-      { x: 60, y: 200 },
-      { x: 200, y: 190 },
-      { x: 330, y: 340 },
-      { x: 200, y: 360 },
-      { x: 80, y: 480 },
-      { x: 310, y: 480 },
-      { x: 270, y: 600 },
-    ],
+    spots: [at(0, 2), at(2, 1), at(2, 3), at(4, 4), at(0, 4), at(1, 6), at(3, 6)],
     startEmbers: 140,
     waves: [
       onPaths([0, 1], [g('wisp', 5, 1.2)]),
@@ -103,37 +67,12 @@ export const LEVELS: LevelDef[] = [
     biome: 'emberwood',
     size: SIZE,
     lantern: LANTERN,
-    // One entrance that forks into a long and a short route.
+    // One entrance that forks into two routes, which meet again above the lantern.
     paths: [
-      [
-        { x: 195, y: -20 },
-        { x: 195, y: 120 },
-        { x: 60, y: 120 },
-        { x: 60, y: 460 },
-        { x: 195, y: 560 },
-        LANTERN,
-      ],
-      [
-        { x: 195, y: -20 },
-        { x: 195, y: 120 },
-        { x: 330, y: 120 },
-        { x: 330, y: 300 },
-        { x: 230, y: 300 },
-        { x: 230, y: 460 },
-        { x: 195, y: 560 },
-        LANTERN,
-      ],
+      [at(2, -1), at(2, 1), at(0, 1), at(0, 4), at(1, 4), at(1, 6), at(2, 6), LANTERN],
+      [at(2, -1), at(2, 1), at(4, 1), at(4, 3), at(3, 3), at(3, 6), at(2, 6), LANTERN],
     ],
-    spots: [
-      { x: 120, y: 60 },
-      { x: 270, y: 60 },
-      { x: 130, y: 230 },
-      { x: 260, y: 200 },
-      { x: 330, y: 400 },
-      { x: 140, y: 400 },
-      { x: 120, y: 600 },
-      { x: 280, y: 610 },
-    ],
+    spots: [at(1, 2), at(3, 2), at(1, 3), at(2, 4), at(0, 5), at(4, 4), at(1, 7), at(3, 7)],
     startEmbers: 160,
     waves: [
       onPaths([0, 1], [g('wisp', 6, 1)]),
@@ -154,45 +93,13 @@ export const LEVELS: LevelDef[] = [
     biome: 'longNight',
     size: SIZE,
     lantern: LANTERN,
-    // Two entrances, one of which forks: three routes in all, ending with The Long Night itself.
+    // The top entrance forks and a third route comes in from the side near the lantern, ending with The Long Night itself.
     paths: [
-      [
-        { x: -20, y: 80 },
-        { x: 120, y: 80 },
-        { x: 120, y: 300 },
-        { x: 40, y: 300 },
-        { x: 40, y: 520 },
-        { x: 195, y: 560 },
-        LANTERN,
-      ],
-      [
-        { x: 410, y: 80 },
-        { x: 270, y: 80 },
-        { x: 270, y: 260 },
-        { x: 350, y: 260 },
-        { x: 350, y: 520 },
-        { x: 195, y: 560 },
-        LANTERN,
-      ],
-      [
-        { x: 410, y: 80 },
-        { x: 270, y: 80 },
-        { x: 270, y: 260 },
-        { x: 195, y: 260 },
-        { x: 195, y: 560 },
-        LANTERN,
-      ],
+      [at(2, -1), at(2, 1), at(0, 1), at(0, 3), at(1, 3), at(1, 5), at(2, 5), LANTERN],
+      [at(2, -1), at(2, 1), at(4, 1), at(4, 3), at(3, 3), at(3, 5), at(2, 5), LANTERN],
+      [at(5, 5), at(4, 5), at(4, 7), at(2, 7), LANTERN],
     ],
-    spots: [
-      { x: 195, y: 60 },
-      { x: 60, y: 190 },
-      { x: 330, y: 170 },
-      { x: 120, y: 410 },
-      { x: 270, y: 380 },
-      { x: 120, y: 620 },
-      { x: 280, y: 620 },
-      { x: 195, y: 180 },
-    ],
+    spots: [at(1, 2), at(3, 2), at(2, 3), at(2, 4), at(0, 4), at(4, 4), at(1, 6), at(3, 6)],
     startEmbers: 180,
     waves: [
       onPaths([0, 1], [g('wisp', 8, 0.8)]),

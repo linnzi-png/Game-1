@@ -1,5 +1,6 @@
 import { LEVELS } from '../td/levels';
 import { ENEMIES, LANTERN_LIGHT, PULSE_COOLDOWN, type Point, pathLength, pointAt, SELL_REFUND, starsFor, TOWERS } from '../td/rules';
+import { pathTiles, TILE } from '../td/tiles';
 import { build, newLevel, pulse, sell, sellValue, stars, startWave, steamUnlocked, step, type TdState, upgrade, upgradeCost } from '../td/td';
 
 const woodland = LEVELS[0];
@@ -42,6 +43,33 @@ describe('levels', () => {
       const starts = l.paths.map((p) => `${p[0].x},${p[0].y}`);
       expect(new Set(starts).size).toBeLessThan(starts.length);
     }
+  });
+});
+
+describe('map tiles', () => {
+  const key = (l: (typeof LEVELS)[number]) => [...new Set(pathTiles(l).map((t) => `${t.shape} ${t.open.join('')}`))].sort();
+
+  test('each level needs only these path tiles', () => {
+    expect(Object.fromEntries(LEVELS.map((l) => [l.id, key(l)]))).toEqual({
+      woodland: ['corner ES', 'corner NE', 'corner NW', 'corner SW', 'lantern N', 'straight EW', 'straight NS'],
+      frozen: ['corner ES', 'corner NE', 'corner NW', 'corner SW', 'junction ESW', 'lantern N', 'straight EW', 'straight NS'],
+      emberwood: ['corner ES', 'corner NE', 'corner NW', 'corner SW', 'junction ESW', 'junction NEW', 'lantern N', 'straight EW', 'straight NS'],
+      longNight: ['corner ES', 'corner NE', 'corner NW', 'corner SW', 'junction ESW', 'junction NES', 'junction NEW', 'lantern N', 'straight EW', 'straight NS'],
+    });
+  });
+
+  test.each(LEVELS.map((l) => [l.name, l] as const))('%s: neighbouring path tiles always connect, and no build spot shares a tile with the path', (_, l) => {
+    const tiles = new Map(pathTiles(l).map((t) => [`${t.col},${t.row}`, t]));
+    const next = { N: [0, -1, 'S'], E: [1, 0, 'W'], S: [0, 1, 'N'], W: [-1, 0, 'E'] } as const;
+    for (const t of tiles.values())
+      for (const side of t.open) {
+        const [dx, dy, back] = next[side];
+        const other = tiles.get(`${t.col + dx},${t.row + dy}`);
+        if (other) expect(other.open).toContain(back);
+        else expect(t.entry).toBe(side);
+      }
+    for (const p of l.spots) expect(tiles.has(`${p.x / TILE - 0.5},${p.y / TILE - 0.5}`)).toBe(false);
+    expect(new Set(l.spots.map((p) => `${p.x},${p.y}`)).size).toBe(l.spots.length);
   });
 });
 
@@ -119,7 +147,7 @@ describe('towers', () => {
     // Bunch the first wave together so one blast reaches more than one.
     s.level = { ...s.level, waves: [[{ kind: 'blob', count: 3, gap: 0.05, delay: 0, path: 0 }], ...s.level.waves.slice(1)] };
     s.spawned = [0];
-    play(s, 12);
+    play(s, 6);
     const hurt = s.enemies.filter((e) => e.hp < e.maxHp).length;
     expect(hurt).toBeGreaterThanOrEqual(2);
   });
