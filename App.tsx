@@ -3,16 +3,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context';
 import { audio } from './src/game/audio';
 import { loadProfile, saveProfile } from './src/game/profileStore';
-import { newProfile, recordRun, type Profile, type Settings } from './src/game/progress';
-import type { RunState } from './src/game/sim';
-import { AchievementsScreen, LoadErrorScreen, LoadingScreen, SettingsScreen, StatsScreen, TitleScreen } from './src/screens/Menus';
-import { RunScreen } from './src/screens/RunScreen';
+import { newProfile, recordStars, type Profile, type Settings } from './src/game/progress';
+import { LEVELS } from './src/game/td/levels';
+import { steamUnlocked } from './src/game/td/td';
+import { AchievementsScreen, LevelsScreen, LoadErrorScreen, LoadingScreen, SettingsScreen, StatsScreen, TitleScreen } from './src/screens/Menus';
+import { TdScreen } from './src/screens/TdScreen';
 
-type Screen = 'title' | 'run' | 'achievements' | 'settings' | 'stats';
+type Screen = 'title' | 'levels' | 'play' | 'achievements' | 'settings' | 'stats';
 
 export default function App() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [screen, setScreen] = useState<Screen>('title');
+  const [level, setLevel] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const latest = useRef<Profile | null>(null);
 
@@ -30,14 +32,7 @@ export default function App() {
     void saveProfile(p);
   }, []);
 
-  const finish = useCallback(
-    (run: RunState) => {
-      const { profile: next, unlocked } = recordRun(latest.current!, run, Date.now());
-      update(next);
-      return unlocked;
-    },
-    [update],
-  );
+  const finish = useCallback((stars: number) => update(recordStars(latest.current!, LEVELS[level].id, stars)), [update, level]);
 
   const changeSettings = useCallback(
     (settings: Settings) => {
@@ -47,9 +42,9 @@ export default function App() {
     [update],
   );
 
-  // Woodland ambience plays on the menus; the run picks its own music.
+  // Woodland ambience plays on the menus; a level picks its own music.
   useEffect(() => {
-    if (profile && screen !== 'run') audio.music('woodland');
+    if (profile && screen !== 'play') audio.music('woodland');
   }, [profile, screen]);
 
   let body;
@@ -59,12 +54,35 @@ export default function App() {
       update(newProfile());
     }} />;
   else if (!profile) body = <LoadingScreen />;
-  else if (screen === 'run') body = <RunScreen onFinish={finish} onHome={() => setScreen('title')} settings={profile.settings} onSettings={changeSettings} />;
+  else if (screen === 'levels')
+    body = (
+      <LevelsScreen
+        stars={profile.stars}
+        onPick={(i) => {
+          setLevel(i);
+          setScreen('play');
+        }}
+        onBack={() => setScreen('title')}
+      />
+    );
+  else if (screen === 'play')
+    body = (
+      <TdScreen
+        key={level}
+        level={LEVELS[level]}
+        steamUnlocked={steamUnlocked(profile.stars)}
+        onFinish={finish}
+        onLevels={() => setScreen('levels')}
+        onNext={level < LEVELS.length - 1 ? () => setLevel(level + 1) : undefined}
+        settings={profile.settings}
+        onSettings={changeSettings}
+      />
+    );
   else if (screen === 'achievements') body = <AchievementsScreen profile={profile} onBack={() => setScreen('title')} />;
   else if (screen === 'settings')
     body = <SettingsScreen settings={profile.settings} onChange={changeSettings} onReset={() => update({ ...newProfile(), settings: profile.settings })} onBack={() => setScreen('title')} />;
   else if (screen === 'stats') body = <StatsScreen profile={profile} onBack={() => setScreen('title')} />;
-  else body = <TitleScreen onPlay={() => setScreen('run')} onAchievements={() => setScreen('achievements')} onSettings={() => setScreen('settings')} onStats={() => setScreen('stats')} />;
+  else body = <TitleScreen onPlay={() => setScreen('levels')} onAchievements={() => setScreen('achievements')} onSettings={() => setScreen('settings')} onStats={() => setScreen('stats')} />;
 
   return (
     <SafeAreaProvider initialMetrics={initialWindowMetrics}>

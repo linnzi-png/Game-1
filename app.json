@@ -32,6 +32,11 @@
           "enableBackgroundPlayback": false
         }
       ]
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "ff721c9e-e9ab-4ebc-aec9-dc71387f39c3"
+      }
+    }
   }
 }

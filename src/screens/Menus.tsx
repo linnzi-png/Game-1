@@ -1,8 +1,11 @@
 import { useState } from 'react';
-import { Image, ScrollView, Text, useWindowDimensions, View } from 'react-native';
+import { Image, Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ACHIEVEMENTS, type Profile, type Settings } from '../game/progress';
-import { BRAND } from '../game/sprites';
+import { audio } from '../game/audio';
+import { BRAND, TD } from '../game/sprites';
+import { levelOpen, LEVELS } from '../game/td/levels';
+import { Stars } from './TdScreen';
 import { ArtButton, clock, ui } from './ui';
 
 /** Linnzi's title and loading art are wide; they are shown whole across the screen's width, never cropped. */
@@ -52,6 +55,38 @@ function Page({ title, onBack, children, testID }: { title: string; onBack: () =
       <ScrollView contentContainerStyle={{ padding: 20, gap: 14 }}>{children}</ScrollView>
       <ArtButton label="Back" onPress={onBack} width={180} />
     </View>
+  );
+}
+
+/** The four levels, each with its marker and best stars. A level opens once the one before it is beaten. */
+export function LevelsScreen({ stars, onPick, onBack }: { stars: Record<string, number>; onPick: (index: number) => void; onBack: () => void }) {
+  return (
+    <Page testID="levels" title="Choose a level" onBack={onBack}>
+      {LEVELS.map((l, i) => {
+        const open = levelOpen(i, stars);
+        const best = stars[l.id] ?? 0;
+        return (
+          <Pressable
+            key={l.id}
+            accessibilityRole="button"
+            accessibilityLabel={open ? `${l.name}, ${best} of 3 stars` : `${l.name}, locked`}
+            accessibilityState={{ disabled: !open }}
+            disabled={!open}
+            onPress={() => {
+              audio.play(['uiTap']);
+              onPick(i);
+            }}
+            style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}
+          >
+            <Image source={!open ? TD.marker.locked : best > 0 ? TD.marker.completed : TD.marker.unlocked} style={{ width: 96, height: 96 }} />
+            <View style={{ flex: 1, gap: 6 }}>
+              <Text style={[ui.body, { textAlign: 'left', fontSize: 19, fontWeight: '800', color: open ? '#ffe3a8' : '#8a82a8' }]}>{l.name}</Text>
+              {open ? <Stars count={best} size={30} /> : <Text style={[ui.dim, { textAlign: 'left' }]}>Beat {LEVELS[i - 1].name} to open</Text>}
+            </View>
+          </Pressable>
+        );
+      })}
+    </Page>
   );
 }
 

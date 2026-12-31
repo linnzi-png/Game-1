@@ -11,11 +11,6 @@ export const ART = {
   ember: require('../../assets/world/ember.png'),
   lightEssence: require('../../assets/world/light-essence.png'),
   blueFlame: require('../../assets/lantern/blue-flame.png'),
-  // Fuzzy Sprite still comes from the character board until its remake arrives.
-  fuzzy: require('../../assets/characters/fuzzy-neutral.png'),
-  fuzzyHappy: require('../../assets/characters/fuzzy-happy.png'),
-  fuzzyWorried: require('../../assets/characters/fuzzy-worried.png'),
-  fuzzySad: require('../../assets/characters/fuzzy-sad.png'),
 } satisfies Record<string, ImageSourcePropType>;
 
 // Characters and enemies animate from the Phase 5 sprite sheets in anim.ts.
@@ -176,4 +171,40 @@ export const BRAND = {
     owlVictory: require('../../assets/brand/achievement-hollow-owl-victory.png'),
     longNightVictory: require('../../assets/brand/achievement-long-night-victory.png'),
   },
+} as const;
+
+/** Linnzi's Tower Defense Core pack (2026-12-29), copied in by tools/prepare_td_art.py. */
+export const TD = {
+  pad: require('../../assets/td/build-pad-empty.png'),
+  padSelected: require('../../assets/td/build-pad-selected.png'),
+  /** Pedestals by level. Steam Fusion only has its level 1 pedestal so far. */
+  pedestal: {
+    red: [require('../../assets/td/red-flame-l1.png'), require('../../assets/td/red-flame-l2.png'), require('../../assets/td/red-flame-l3.png')],
+    blue: [require('../../assets/td/blue-flame-l1.png'), require('../../assets/td/blue-flame-l2.png'), require('../../assets/td/blue-flame-l3.png')],
+    steam: [require('../../assets/td/steam-fusion-l1.png')],
+  },
+  icon: { red: require('../../assets/td/build-red-flame.png'), blue: require('../../assets/td/build-blue-flame.png'), steam: require('../../assets/td/build-steam-fusion.png') },
+  range: { red: require('../../assets/td/range-fire.png'), blue: require('../../assets/td/range-ice.png'), steam: require('../../assets/td/range-steam.png') },
+  costTag: require('../../assets/td/ember-cost-tag.png'),
+  upgrade: require('../../assets/td/upgrade-button.png'),
+  upgradeOff: require('../../assets/td/upgrade-disabled.png'),
+  sell: require('../../assets/td/sell-button.png'),
+  startWave: require('../../assets/td/start-wave.png'),
+  startWavePressed: require('../../assets/td/start-wave-pressed.png'),
+  speed1: require('../../assets/td/speed-1x.png'),
+  speed2: require('../../assets/td/speed-2x.png'),
+  waveCounter: require('../../assets/td/wave-counter-frame.png'),
+  incoming: require('../../assets/td/incoming-wave-marker.png'),
+  marker: { unlocked: require('../../assets/td/level-unlocked.png'), locked: require('../../assets/td/level-locked.png'), completed: require('../../assets/td/level-completed.png') },
+  star: { on: require('../../assets/td/star-filled.png'), off: require('../../assets/td/star-empty.png') },
+} as const;
+
+/** Sizes and anchor points in the pack's own pixels, from its manifest. */
+export const TD_SIZE = {
+  pedestal: { size: 384, ground: [192, 338], flame: { red: [125, 125, 114], blue: [126, 127, 123], steam: [119, 119, 119] } },
+  /** The ring's radius inside its 512 px image. */
+  range: { size: 512, radius: 241 },
+  costTag: { w: 192, h: 96, text: [66, 0, 112, 96] },
+  waveCounter: { w: 320, h: 96, text: [160, 0, 140, 96] },
+  button: { w: 256, h: 128 },
 } as const;

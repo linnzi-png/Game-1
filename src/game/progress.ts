@@ -53,6 +53,8 @@ export interface Profile {
   unlocked: Partial<Record<AchievementId, number>>;
   stats: LifetimeStats;
   settings: Settings;
+  /** Best stars earned on each tower defense level, by level id. */
+  stars: Record<string, number>;
 }
 
 export const newProfile = (): Profile => ({
@@ -60,6 +62,7 @@ export const newProfile = (): Profile => ({
   unlocked: {},
   stats: { runs: 0, dawns: 0, bestTime: 0, totalTime: 0, kills: 0, embers: 0, owlsBeaten: 0, longNightsBeaten: 0, chestsOpened: 0 },
   settings: { music: true, sfx: true },
+  stars: {},
 });
 
 /** Adds a finished run to the profile. Returns the new profile and the achievements this run unlocked for the first time. */
@@ -81,6 +84,9 @@ export function recordRun(profile: Profile, run: RunState, now: number): { profi
   for (const id of unlocked) times[id] = now;
   return { profile: { ...profile, unlocked: times, stats }, unlocked };
 }
+
+/** Keeps the best stars earned on a level. */
+export const recordStars = (p: Profile, levelId: string, stars: number): Profile => (stars > (p.stars[levelId] ?? 0) ? { ...p, stars: { ...p.stars, [levelId]: stars } } : p);
 
 /** Reads a saved profile. Anything that is not a version 1 profile is an error, so a bad save is never silently replaced. */
 export function parseProfile(json: string): Profile {

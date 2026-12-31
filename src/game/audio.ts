@@ -19,6 +19,11 @@ const SFX_FILES: Record<Sfx, number> = {
   uiTap: require('../../assets/audio/ui-tap.mp3'),
   upgradeSelect: require('../../assets/audio/upgrade-select.mp3'),
   frostPickup: require('../../assets/audio/frost-pickup.mp3'),
+  towerPlaced: require('../../assets/audio/tower-placed.mp3'),
+  towerUpgraded: require('../../assets/audio/tower-upgraded.mp3'),
+  towerSold: require('../../assets/audio/tower-sold.mp3'),
+  waveStart: require('../../assets/audio/wave-start.mp3'),
+  lanternReached: require('../../assets/audio/enemy-reaches-lantern.mp3'),
 };
 const MUSIC_FILES: Record<Track, number> = {
   woodland: require('../../assets/audio/woodland-ambience.mp3'),

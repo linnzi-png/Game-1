@@ -1,4 +1,4 @@
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, type ImageSourcePropType, Pressable, StyleSheet, Text, View } from 'react-native';
 import { audio } from '../game/audio';
 import { UI, UI_SIZE } from '../game/sprites';
 
@@ -27,6 +27,24 @@ export function ArtButton({ label, onPress, width = 200, testID }: { label: stri
         </>
       )}
     </Pressable>
+  );
+}
+
+type Rect = readonly [number, number, number, number];
+
+/** A frame image with a fill strip clipped to `fraction`, all scaled to `width`. */
+export function Meter(props: { frame: ImageSourcePropType; fill: ImageSourcePropType; size: { w: number; h: number; fill: Rect }; width: number; fraction: number; children?: React.ReactNode; testID?: string }) {
+  const k = props.width / props.size.w;
+  const [fx, fy, fw, fh] = props.size.fill.map((n) => n * k);
+  const f = Math.max(0, Math.min(1, props.fraction));
+  return (
+    <View testID={props.testID} style={{ width: props.width, height: props.size.h * k }}>
+      <Image source={props.frame} style={ui.fill} />
+      <View style={{ position: 'absolute', left: fx, top: fy, width: fw * f, height: fh, overflow: 'hidden' }}>
+        <Image source={props.fill} style={{ width: fw, height: fh }} />
+      </View>
+      {props.children && <View style={{ position: 'absolute', left: fx, top: 0, width: fw, height: props.size.h * k, justifyContent: 'center' }}>{props.children}</View>}
+    </View>
   );
 }
 

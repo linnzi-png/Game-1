@@ -1,6 +1,7 @@
 // Picks which Phase 5 animation clip each character plays, from the run state alone.
 import { RIGS, type Clip, type Rig } from './anim';
-import { LANTERN_RADIUS, SHADE_RANGE, radiusOf, type Enemy, type FlameKind, type RunState } from './sim';
+import { FUZZY } from './fuzzyAnim';
+import { LANTERN_RADIUS, SHADE_RANGE, lightFraction, radiusOf, type Enemy, type FlameKind, type RunState } from './sim';
 
 export interface Pose {
   rig: Rig;
@@ -23,12 +24,12 @@ export function frameAt(clip: Clip, ms: number, loop = clip.loop): number {
   return clip.ms.length - 1;
 }
 
-const pose = (rig: Rig, name: string, ms: number, loop?: boolean): Pose => {
+export const pose = (rig: Rig, name: string, ms: number, loop?: boolean): Pose => {
   const clip = rig.clips[name];
   return { rig, clip, frame: frameAt(clip, ms, loop) };
 };
 
-const within = (rig: Rig, name: string, since: number, now: number) =>
+export const within = (rig: Rig, name: string, since: number, now: number) =>
   since >= 0 && rig.clips[name] !== undefined && (now - since) * 1000 < clipMs(rig.clips[name]);
 
 /** Bloblings are small blobs, so they share the Gloom Blob's animations. */
@@ -69,3 +70,22 @@ export function lanternPose(s: RunState): Pose | null {
 
 /** An ember's pickup sparkle, `ms` after it was collected. */
 export const pickupPose = (ms: number): Pose => pose(RIGS.ember, 'pickup', ms);
+
+/** Below this share of light, a resting Fuzzy Sprite looks worried. */
+export const FUZZY_WORRIED_LIGHT = 0.35;
+
+/**
+ * Fuzzy Sprite's pose. `sinceMs` is how long the run has been in its current state on the real clock (the run's own
+ * clock stops when it ends or a card is being chosen). It celebrates on a level-up and at dawn, fades away when the
+ * lantern goes out, flinches when the lantern is hit, hops when you swap flames, runs while the lantern moves, and
+ * otherwise idles, looking worried when the light is low.
+ */
+export function fuzzyPose(s: RunState, moving: boolean, sinceMs: number): Pose {
+  if (s.status === 'lost') return pose(FUZZY, 'defeat', sinceMs);
+  if (s.status === 'won' || s.status === 'choosing') return pose(FUZZY, 'celebration', sinceMs);
+  if (within(FUZZY, 'hurt', s.hurtAt, s.time)) return pose(FUZZY, 'hurt', (s.time - s.hurtAt) * 1000);
+  if (within(FUZZY, 'jump', s.swappedAt, s.time)) return pose(FUZZY, 'jump', (s.time - s.swappedAt) * 1000);
+  if (moving) return pose(FUZZY, 'run', s.time * 1000);
+  if (lightFraction(s) < FUZZY_WORRIED_LIGHT) return pose(FUZZY, 'worried', 0);
+  return pose(FUZZY, 'idle', s.time * 1000);
+}

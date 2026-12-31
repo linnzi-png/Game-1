@@ -3,7 +3,7 @@ import { biomeAt, bossOnField, type RunState, type SoundId } from './sim';
 
 export type Track = 'woodland' | 'combat' | 'boss';
 /** Every sound effect in Linnzi's Phase 7 pack: the run's cues plus menu and achievement sounds. */
-export type Sfx = SoundId | 'uiTap' | 'upgradeSelect' | 'frostPickup';
+export type Sfx = SoundId | 'uiTap' | 'upgradeSelect' | 'frostPickup' | 'towerPlaced' | 'towerUpgraded' | 'towerSold' | 'waveStart' | 'lanternReached';
 
 /** Woodland ambience in the first biome, rising combat in Frozen Hollow and Emberwood, the boss track for the Owl and The Long Night. */
 export function musicFor(s: RunState): Track {
@@ -21,6 +21,7 @@ export const SFX_GAP: Partial<Record<Sfx, number>> = {
   emberPickup: 0.06,
   potBreak: 0.1,
   lanternDamage: 0.25,
+  lanternReached: 0.25,
 };
 
 /** The cues to play now: each sound once per frame at most, and not again before its gap has passed. Updates `last`. */
